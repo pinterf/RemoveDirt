@@ -333,16 +333,43 @@ uint32_t ExcessPixels_simd(const BYTE *p1, intptr_t pitch1, const BYTE *p2, intp
 // Part 5: Motion Detection
 //
 
+// The working data of one frame. It belongs to the ProcessFrame call and not to the filter,
+// so any number of frames can be processed at the same time.
+class FrameState
+{
+  static constexpr size_t ALIGNMENT = 64;
+  std::unique_ptr<unsigned char[]> buffer; // one allocation for all
+
+public:
+  unsigned char *blockproperties; // flags of the blocks. Lines of hblocks + 1, with a margin on each side: BMARGIN
+  uint32_t *isum;                 // hblocks * vblocks, for markneighbours
+  int motionblocks = 0;
+  int distblocks = 0;
+  int restored_blocks = 0;
+  int loops = 0;
+
+  FrameState(int hblocks, int vblocks)
+  {
+    const size_t nline = hblocks + 1;
+    const size_t properties_size = nline * (vblocks + 2);
+    const size_t isum_offset = (properties_size + ALIGNMENT - 1) / ALIGNMENT * ALIGNMENT;
+    const size_t size = isum_offset + sizeof(uint32_t) * hblocks * vblocks;
+    // aligned by hand: the aligned operator new of C++17 is not available with every compiler and target
+    buffer.reset(new unsigned char[size + ALIGNMENT - 1]);
+    unsigned char *area = buffer.get() + (ALIGNMENT - reinterpret_cast<uintptr_t>(buffer.get()) % ALIGNMENT) % ALIGNMENT;
+    memset(area, BMARGIN, properties_size);
+    blockproperties = area + nline;
+    isum = reinterpret_cast<uint32_t *>(area + isum_offset);
+  }
+};
+
 class   MotionDetection
 {
-  unsigned char *blockproperties_addr;
 protected:
   int   pline, nline;
 public:
   uint32_t threshold;
   int noise;
-  int   motionblocks;
-  unsigned char *blockproperties;
   int   linewidth;
   uint32_t (*blockcompare)(const BYTE *p1, intptr_t pitch1, const BYTE *p2, intptr_t pitch2, int noise);
   int   hblocks, vblocks;
@@ -352,15 +379,15 @@ public:
   uint32_t (*blockcompare_C)(const BYTE *p1, intptr_t pitch1, const BYTE *p2, intptr_t pitch2, int noise);
 
   template<typename pixel_t>
-  void  markblocks(const BYTE *p1, intptr_t pitch1, const BYTE *p2, intptr_t pitch2)
+  void  markblocks(FrameState &state, const BYTE *p1, intptr_t pitch1, const BYTE *p2, intptr_t pitch2) const
   {
     constexpr int pixelsize = sizeof(pixel_t);
 
-    motionblocks = 0;
+    state.motionblocks = 0;
 
     intptr_t inc1 = MOTIONBLOCKHEIGHT * pitch1 - linewidth * pixelsize;
     intptr_t inc2 = MOTIONBLOCKHEIGHT * pitch2 - linewidth * pixelsize;
-    unsigned char *properties = blockproperties;
+    unsigned char *properties = state.blockproperties;
 
     int j = vblocks;
     do
@@ -377,7 +404,7 @@ public:
         if (blockcompare(p1, pitch1, p2, pitch2, noise) >= threshold)
         {
           properties[0] = MOTION_FLAG1;
-          ++motionblocks;
+          ++state.motionblocks;
         }
 
         p1 += MOTIONBLOCKWIDTH * pixelsize;
@@ -446,37 +473,23 @@ public:
       }
     }
     nline = hblocks + 1;
-    int size = nline*(vblocks + 2);
-    blockproperties_addr = new unsigned char[size];
-    blockproperties = blockproperties_addr + nline;
     pline = -nline;
-    memset(blockproperties_addr, BMARGIN, size);
-  }
-
-  ~MotionDetection()
-  {
-    delete[] blockproperties_addr;
   }
 };
 
 class MotionDetectionDist : public MotionDetection
 {
-public:
-  int distblocks;
-  uint32_t blocks;
-private:
-  uint32_t *isum;
   uint32_t tolerance;
   int dist, dist1, dist2, hinterior, vinterior, colinc, isumline, isuminc1, isuminc2;
-  void  (MotionDetectionDist::*processneighbours)(void);
+  using fn_processneighbours_t = void(MotionDetectionDist::*)(FrameState &) const;
 
-  using fn_processneighbours_t = void(MotionDetectionDist::*)(void);
+  fn_processneighbours_t processneighbours;
 
-  void  markneighbours();
+  void  markneighbours(FrameState &state) const;
 
-  void  processneighbours1()
+  void  processneighbours1(FrameState &state) const
   {
-    unsigned char *properties = blockproperties;
+    unsigned char *properties = state.blockproperties;
 
     int j = vblocks;
     do
@@ -484,16 +497,16 @@ private:
       int i = hblocks;
       do
       {
-        if (properties[0] == MOTION_FLAG2) ++distblocks;
+        if (properties[0] == MOTION_FLAG2) ++state.distblocks;
         ++properties;
       } while (--i);
       properties++;
     } while (--j);
   }
 
-  void  processneighbours2()
+  void  processneighbours2(FrameState &state) const
   {
-    unsigned char *properties = blockproperties;
+    unsigned char *properties = state.blockproperties;
 
     int j = vblocks;
     do
@@ -503,19 +516,19 @@ private:
       {
         if (properties[0] == MOTION_FLAG1)
         {
-          --distblocks;
+          --state.distblocks;
           properties[0] = 0;
         }
-        else if (properties[0] == MOTION_FLAG2) ++distblocks;
+        else if (properties[0] == MOTION_FLAG2) ++state.distblocks;
         ++properties;
       } while (--i);
       properties++;
     } while (--j);
   }
 
-  void  processneighbours3()
+  void  processneighbours3(FrameState &state) const
   {
-    unsigned char *properties = blockproperties;
+    unsigned char *properties = state.blockproperties;
 
     int j = vblocks;
     do
@@ -525,7 +538,7 @@ private:
       {
         if (properties[0] != (MOTION_FLAG1 | MOTION_FLAG2))
         {
-          if (properties[0] == MOTION_FLAG1) --distblocks;
+          if (properties[0] == MOTION_FLAG1) --state.distblocks;
           properties[0] = 0;
         }
         ++properties;
@@ -537,14 +550,14 @@ private:
 public:
 
   template<typename pixel_t>
-  void  markblocks(const BYTE *p1, intptr_t pitch1, const BYTE *p2, intptr_t pitch2)
+  void  markblocks(FrameState &state, const BYTE *p1, intptr_t pitch1, const BYTE *p2, intptr_t pitch2) const
   {
-    MotionDetection::markblocks<pixel_t>(p1, pitch1, p2, pitch2);
-    distblocks = 0;
+    MotionDetection::markblocks<pixel_t>(state, p1, pitch1, p2, pitch2);
+    state.distblocks = 0;
     if (dist)
     {
-      markneighbours();
-      (this->*processneighbours)();
+      markneighbours(state);
+      (this->*processneighbours)(state);
     }
   }
 
@@ -552,8 +565,6 @@ public:
     : MotionDetection(width, height, _threshold, _noise, _noisy, _bits_per_pixel, useSSE2)
   {
     fn_processneighbours_t neighbourproc[] = { &MotionDetectionDist::processneighbours1, &MotionDetectionDist::processneighbours2, &MotionDetectionDist::processneighbours3 };
-    blocks = hblocks * vblocks;
-    isum = new uint32_t[blocks];
     if ((uint32_t)dmode >= 3) dmode = 0;
     if ((uint32_t)_tolerance > 100) _tolerance = 100;
     if (_tolerance == 0)
@@ -572,18 +583,13 @@ public:
     isuminc1 = (1 - (vinterior + dist)*hblocks) * sizeof(uint32_t);
     isuminc2 = (1 - vblocks * hblocks) * sizeof(uint32_t);
   }
-
-  ~MotionDetectionDist()
-  {
-    delete[] isum;
-  }
 };
 
-void MotionDetectionDist::markneighbours()
+void MotionDetectionDist::markneighbours(FrameState &state) const
 {
-  unsigned char *begin = blockproperties;
+  unsigned char *begin = state.blockproperties;
   unsigned char *end = begin;
-  uint32_t  *isum2 = isum;
+  uint32_t  *isum2 = state.isum;
 
   int   j = vblocks;
   do
@@ -617,8 +623,8 @@ void MotionDetectionDist::markneighbours()
     end++;
   } while (--j);
 
-  uint32_t * isum1 = isum2 = isum;
-  begin = blockproperties;
+  uint32_t * isum1 = isum2 = state.isum;
+  begin = state.blockproperties;
   j = hblocks;
   do
   {
@@ -1277,12 +1283,9 @@ class   Postprocessing
   uint32_t (*vertical_diff_chroma_C)(const BYTE *u, const BYTE *v, intptr_t pitch);
 
 public:
-  int       loops;
-  int       restored_blocks;
-
-  void(Postprocessing::*postprocessing)(BYTE *dp, intptr_t dpitch, BYTE *dpU, BYTE *dpV, intptr_t dpitchUV, const BYTE *sp, intptr_t spitch, const BYTE *spU, const BYTE *spV, intptr_t spitchUV);
-  void(Postprocessing::*postprocessing_grey)(BYTE *dp, intptr_t dpitch, const BYTE *sp, intptr_t spitch);
-  void(Postprocessing::*show_motion)(BYTE *u, BYTE *v, intptr_t pitchUV);
+  void(Postprocessing::*postprocessing)(FrameState &state, BYTE *dp, intptr_t dpitch, BYTE *dpU, BYTE *dpV, intptr_t dpitchUV, const BYTE *sp, intptr_t spitch, const BYTE *spU, const BYTE *spV, intptr_t spitchUV) const;
+  void(Postprocessing::*postprocessing_grey)(FrameState &state, BYTE *dp, intptr_t dpitch, const BYTE *sp, intptr_t spitch) const;
+  void(Postprocessing::*show_motion)(FrameState &state, BYTE *u, BYTE *v, intptr_t pitchUV) const;
 
 #define leftdp      (-1)
 #define rightdp     7
@@ -1296,7 +1299,7 @@ public:
 #define leftblsp    leftbldp
 
   template<typename pixel_t>
-  void  postprocessing_grey_core(BYTE *dp, intptr_t dpitch, const BYTE *sp, intptr_t spitch)
+  void  postprocessing_grey_core(FrameState &state, BYTE *dp, intptr_t dpitch, const BYTE *sp, intptr_t spitch) const
   {
     constexpr int pixelsize = sizeof(pixel_t); // 1 or 2 bytes
 
@@ -1305,7 +1308,7 @@ public:
     intptr_t dinc = MOTIONBLOCKHEIGHT * dpitch - linewidth * pixelsize;
     intptr_t sinc = MOTIONBLOCKHEIGHT * spitch - linewidth * pixelsize;
 
-    loops = restored_blocks = 0;
+    state.loops = state.restored_blocks = 0;
 
     //debug_printf("%u\n", vertical_diff(dp + 5000, dpitch)); // to see some values
 
@@ -1315,8 +1318,8 @@ public:
     {
       BYTE      *dp2 = dp;
       const BYTE    *sp2 = sp;
-      unsigned char *cl = blockproperties;
-      ++loops;
+      unsigned char *cl = state.blockproperties;
+      ++state.loops;
       to_restore = 0;
 
       int i = vblocks;
@@ -1376,13 +1379,13 @@ public:
         dp2 += dinc;
         sp2 += sinc;
       } while (--i);
-      restored_blocks += to_restore;
+      state.restored_blocks += to_restore;
     } while (to_restore != 0);
   }
 
 
   template<typename pixel_t, int blksizeXchroma, int blksizeYchroma>
-  void  postprocessing_core(BYTE *dp, intptr_t dpitch, BYTE *dpU, BYTE *dpV, intptr_t dpitchUV, const BYTE *sp, intptr_t spitch, const BYTE *spU, const BYTE *spV, intptr_t spitchUV)
+  void  postprocessing_core(FrameState &state, BYTE *dp, intptr_t dpitch, BYTE *dpU, BYTE *dpV, intptr_t dpitchUV, const BYTE *sp, intptr_t spitch, const BYTE *spU, const BYTE *spV, intptr_t spitchUV) const
   {
     constexpr int pixelsize = sizeof(pixel_t); // 1 or 2 bytes
 
@@ -1403,7 +1406,7 @@ public:
     intptr_t dincUV = blksizeYchroma * dpitchUV - linewidthUV * pixelsize;
     intptr_t sincUV = blksizeYchroma * spitchUV - linewidthUV * pixelsize;
 
-    loops = restored_blocks = 0;
+    state.loops = state.restored_blocks = 0;
 
     int to_restore;
 
@@ -1415,8 +1418,8 @@ public:
       const BYTE    *sp2 = sp;
       const BYTE    *spU2 = spU;
       const BYTE    *spV2 = spV;
-      unsigned char *cl = blockproperties;
-      ++loops;
+      unsigned char *cl = state.blockproperties;
+      ++state.loops;
       to_restore = 0;
 
       for (int y = 0; y < vblocks; y++)
@@ -1487,16 +1490,16 @@ public:
         dpV2 += dincUV;
         spV2 += sincUV;
       }
-      restored_blocks += to_restore;
+      state.restored_blocks += to_restore;
     } while (to_restore != 0);
   }
 
   template<typename pixel_t, int blksizeXchroma, int blksizeYchroma>
-  void  show_motion_core(BYTE *u, BYTE *v, intptr_t pitchUV)
+  void  show_motion_core(FrameState &state, BYTE *u, BYTE *v, intptr_t pitchUV) const
   {
     intptr_t inc = blksizeYchroma * pitchUV - linewidthUV * sizeof(pixel_t);
 
-    unsigned char *properties = blockproperties;
+    unsigned char *properties = state.blockproperties;
 
     int j = vblocks;
     do
@@ -1730,7 +1733,7 @@ class RemoveDirt : public Postprocessing
 public:
 
   bool grey;
-  int   ProcessFrame(processFrameParams& frameParams, int frame);
+  int   ProcessFrame(const processFrameParams& frameParams, int frame) const; // can be called from any thread
 
   RemoveDirt(int _width, int _height, int dist, int tolerance, int dmode, uint32_t threshold, int noise, int noisy, int pthreshold, int cthreshold, bool _grey, bool _show, bool debug, 
     int _xRatioUV, int _yRatioUV, int _bits_per_pixel, bool useSSE2, bool useSSE41)
@@ -1741,26 +1744,27 @@ public:
   }
 };
 
-int RemoveDirt::ProcessFrame(processFrameParams &frameParams, int frame)
+int RemoveDirt::ProcessFrame(const processFrameParams &frameParams, int frame) const
 {
+  FrameState state(hblocks, vblocks);
 
   if (bits_per_pixel == 8)
-    markblocks<uint8_t>(frameParams.previousY, frameParams.previousPitchY, frameParams.nextY, frameParams.nextPitchY);
+    markblocks<uint8_t>(state, frameParams.previousY, frameParams.previousPitchY, frameParams.nextY, frameParams.nextPitchY);
   else
-    markblocks<uint16_t>(frameParams.previousY, frameParams.previousPitchY, frameParams.nextY, frameParams.nextPitchY);
+    markblocks<uint16_t>(state, frameParams.previousY, frameParams.previousPitchY, frameParams.nextY, frameParams.nextPitchY);
 
   if (grey) 
-    (*this.*postprocessing_grey)(frameParams.destY, frameParams.destPitchY, frameParams.srcY, frameParams.srcPitchY);
+    (this->*postprocessing_grey)(state, frameParams.destY, frameParams.destPitchY, frameParams.srcY, frameParams.srcPitchY);
   else 
-    (*this.*postprocessing)(frameParams.destY, frameParams.destPitchY, frameParams.destU, frameParams.destV, frameParams.destPitchUV, frameParams.srcY, frameParams.srcPitchY, frameParams.srcU, frameParams.srcV, frameParams.srcPitchUV);
+    (this->*postprocessing)(state, frameParams.destY, frameParams.destPitchY, frameParams.destU, frameParams.destV, frameParams.destPitchUV, frameParams.srcY, frameParams.srcPitchY, frameParams.srcU, frameParams.srcV, frameParams.srcPitchUV);
 
   if (show)
-    (*this.*show_motion)(frameParams.destU, frameParams.destV, frameParams.destPitchUV);
+    (this->*show_motion)(state, frameParams.destU, frameParams.destV, frameParams.destPitchUV);
 
-  if (blocks) debug_printf("[%u] RemoveDirt: motion blocks = %4u(%2u%%), %4i(%2i%%), %4u(%2u%%), loops = %u\n", frame, motionblocks, (motionblocks * 100) / blocks
-    , distblocks, (distblocks * 100) / (int)blocks, restored_blocks, (restored_blocks * 100) / blocks, loops);
+  if (blocks) debug_printf("[%u] RemoveDirt: motion blocks = %4u(%2u%%), %4i(%2i%%), %4u(%2u%%), loops = %u\n", frame, state.motionblocks, (state.motionblocks * 100) / blocks
+    , state.distblocks, (state.distblocks * 100) / blocks, state.restored_blocks, (state.restored_blocks * 100) / blocks, state.loops);
 
-  return restored_blocks + distblocks + motionblocks;
+  return state.restored_blocks + state.distblocks + state.motionblocks;
 }
 
 // Avisynth only
@@ -1775,7 +1779,7 @@ protected:
   PClip alternative;
 
   int __stdcall SetCacheHints(int cachehints, int frame_range) override {
-    return cachehints == CACHE_GET_MTMODE ? MT_MULTI_INSTANCE : 0;
+    return cachehints == CACHE_GET_MTMODE ? MT_NICE_FILTER : 0; // GetFrame changes no member, see FrameState
   }
 
   PVideoFrame __stdcall GetFrame(int n, IScriptEnvironment* env) override;
