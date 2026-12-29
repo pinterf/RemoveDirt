@@ -1,0 +1,9 @@
+<Solution>
+  <Configurations>
+    <BuildType Name="Release" />
+    <BuildType Name="Rel_Clang" />
+    <Platform Name="Win32" />
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="RemoveDirt/RemoveDirt.vcxproj" Id="588984ee-fdbe-4901-894a-32781b765f07" />
+</Solution>
