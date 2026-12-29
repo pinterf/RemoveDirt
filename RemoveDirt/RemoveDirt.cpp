@@ -93,21 +93,6 @@
 
 #include <memory>
 
-class RemoveDirt; // forward
-
-// General parameters which are used in both Avisynth and Vapoursynth
-
-struct RestoreMotionBlocksShared {
-  int mthreshold;
-  int lastframe;
-  int before_offset, after_offset;
-  RemoveDirt* rd;
-
-  ~RestoreMotionBlocksShared() {
-    // free up any malloc'd buffer;
-  }
-};
-
 /****************************************************
 * C functions
 ****************************************************/
@@ -1767,6 +1752,14 @@ int RemoveDirt::ProcessFrame(const processFrameParams &frameParams, int frame) c
   return state.restored_blocks + state.distblocks + state.motionblocks;
 }
 
+// General parameters which are used in both Avisynth and Vapoursynth
+struct RestoreMotionBlocksShared {
+  int mthreshold;
+  int lastframe;
+  int before_offset, after_offset;
+  std::unique_ptr<const RemoveDirt> rd;
+};
+
 // Avisynth only
 class RestoreMotionBlocks : public GenericVideoFilter, private RestoreMotionBlocksShared
 {
@@ -1786,11 +1779,6 @@ protected:
 
 public:
   RestoreMotionBlocks(PClip filtered, PClip _restore, PClip neighbour, PClip neighbour2, PClip _alternative, IScriptEnvironment* env);
-
-  ~RestoreMotionBlocks()
-  {
-    delete rd;
-  }
 };
 
 // Avisynth only
@@ -1907,7 +1895,7 @@ AVSValue InitRemoveDirt(RestoreMotionBlocks *filter, AVSValue args, IScriptEnvir
   const bool useSSE41 = false;
 #endif
 
-  filter->rd = new RemoveDirt(vi.width, vi.height, dist, tolerance, dmode
+  filter->rd = std::make_unique<const RemoveDirt>(vi.width, vi.height, dist, tolerance, dmode
     , mthreshold , noise, noisy
     , pthreshold, cthreshold
     , grey, show, debug, xRatioUV, yRatioUV, bitpercomponent, useSSE2, useSSE41);
@@ -2250,6 +2238,7 @@ static const VSFrame* VS_CC restoreMotionBlocksGetFrame(int n, int activationRea
     }
 
     if (d->rd->ProcessFrame(frameParams, n) > d->mthreshold) {
+      vsapi->freeFrame(df);
       vsapi->freeFrame(rf);
       vsapi->freeFrame(nf);
       vsapi->freeFrame(pf);
@@ -2435,7 +2424,7 @@ static void VS_CC restoreMotionBlocksCreate(const VSMap* in, VSMap* out, void* u
   const bool useSSE41 = false;
 #endif
 
-  d->rd = new RemoveDirt(vi->width, vi->height, dist, tolerance, dmode
+  d->rd = std::make_unique<const RemoveDirt>(vi->width, vi->height, dist, tolerance, dmode
     , mthreshold, noise, noisy
     , pthreshold, cthreshold
     , grey, show, debug, xRatioUV, yRatioUV, bitpercomponent, useSSE2, useSSE41);
