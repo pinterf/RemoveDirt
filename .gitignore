@@ -5,6 +5,7 @@ CMakeCache.txt
 CMakeFiles/*
 
 build/*
+out/
 RemoveDirt/CMakeCache.txt
 RemoveDirt/CMakeFiles/*
 
