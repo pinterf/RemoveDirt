@@ -99,6 +99,10 @@ const Kernels& select_kernels(const CpuFeatures& cpu) {
   if (cpu.sse2)
     return kernels_sse2;
 #endif
+#ifdef NEON_INTRINSICS
+  if (cpu.neon)
+    return kernels_neon;
+#endif
   (void)cpu;
   return kernels_c;
 }

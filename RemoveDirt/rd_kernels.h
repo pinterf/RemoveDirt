@@ -53,6 +53,9 @@ extern const Kernels kernels_c;
 extern const Kernels kernels_sse2;
 extern const Kernels kernels_avx2;
 #endif
+#ifdef NEON_INTRINSICS
+extern const Kernels kernels_neon;
+#endif
 
 const Kernels& select_kernels(const CpuFeatures& cpu);
 
