@@ -2290,10 +2290,11 @@ static void VS_CC restoreMotionBlocksCreate(const VSMap* in, VSMap* out, void* u
 
   // the other clips. Fixme: check if null
   d->restore = vsapi->mapGetNode(in, "restore", 0, nullptr); // not optional
-  d->before = vsapi->mapGetNode(in, "neighbour", 0, &err); // optional
-  if (err) d->before = nullptr;
-  d->after = vsapi->mapGetNode(in, "neighbour2", 0, &err); // optional
+  // as in Avisynth: "neighbour" is the clip for n+1, and for n-1 as well when there is no "neighbour2"
+  d->after = vsapi->mapGetNode(in, "neighbour", 0, &err); // optional
   if (err) d->after = nullptr;
+  d->before = vsapi->mapGetNode(in, "neighbour2", 0, &err); // optional
+  if (err) d->before = nullptr;
   d->alternative = vsapi->mapGetNode(in, "alternative", 0, &err); // optional
   if (err) d->alternative = nullptr;
 
@@ -2306,6 +2307,7 @@ static void VS_CC restoreMotionBlocksCreate(const VSMap* in, VSMap* out, void* u
   {
     d->after = d->restore;
     vsapi->addNodeRef(d->after);
+    vsapi->freeNode(d->before); // "neighbour2" is not used without "neighbour"
     d->before = d->restore;
     vsapi->addNodeRef(d->before);
     d->before_offset = -1;
@@ -2327,10 +2329,10 @@ static void VS_CC restoreMotionBlocksCreate(const VSMap* in, VSMap* out, void* u
     RETERROR("RestoreMotionBlocks: Video formats or size do not match: restore (2nd clip param) clip!");
 
   if (!vsh::isSameVideoInfo(vi, vsapi->getVideoInfo(d->before)))
-    RETERROR("RestoreMotionBlocks: Video formats or size do not match: neighbour (before) clip!");
+    RETERROR("RestoreMotionBlocks: Video formats or size do not match: neighbour2 (before) clip!");
   
   if (!vsh::isSameVideoInfo(vi, vsapi->getVideoInfo(d->after)))
-    RETERROR("RestoreMotionBlocks: Video formats or size do not match: neighbour2 (after) clip!");
+    RETERROR("RestoreMotionBlocks: Video formats or size do not match: neighbour (after) clip!");
 
   d->width = vi->width;
   d->height = vi->height;
