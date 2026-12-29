@@ -2,6 +2,32 @@
 
 ## Change log
 
+- (20261229 v1.2)
+  - Fixes, RestoreMotionBlocks. The output is different where one of these applies:
+    - Width not a multiple of 8 (since 0.9.1): each row of blocks was shifted to the left by width % 8 pixels. A growing part at the right side
+      was never restored, and the result could depend on unused bytes at the end of the lines: not repeatable, even with one thread
+    - The incomplete blocks at the right and the bottom edge are processed, too, if the width or height is not a multiple of 8.
+      The missing pixels are the repeated last ones. Until now this part was always the filtered picture
+    - Crash if the frame was smaller than 2 * dist + 2 blocks (32 pixels with the default dist), or dist was too large (since 0.9.1)
+    - Crash with show=true if grey=true or the clip is Y (since 1.0)
+    - Crash with 4:4:0 and 4:1:0 clips (since 0.9.1). They give an error, like 4:1:1
+    - The format, size and length of "alternative" was not checked (since 0.9.1)
+    - 4:4:4: only the half of the V edges was checked in the C version (since 0.9.3), e.g. on ARM
+  - Fixes, VapourSynth (since 1.0):
+    - RestoreMotionBlocks: random output with more than one thread (issue #5)
+    - RestoreMotionBlocks: memory leaks (issue #5)
+    - RestoreMotionBlocks: "neighbour" without "neighbour2" was ignored, "restore" was used instead of it. The RemoveDirt script gives it like this
+  - Fix, SCSelect: the last frame was always "scene begin", now it is "scene end" (since 0.9.1)
+  - Fix: wrong debug output on Linux and macOS (since 0.9.3)
+  - AviSynth: C interface instead of C++. Classic AviSynth 2.6 needs LoadCPlugin, LoadPlugin does not work there any more
+  - AviSynth+: SCSelect is MT_NICE_FILTER, it was MT_SERIALIZED. VapourSynth: SCSelect can run in parallel
+  - VapourSynth: only the needed frames are requested from "alternative" and from the scene clips of SCSelect
+  - AVX2 and NEON support. SIMD also for 10-16 bit block differences and for 32 bit float SCSelect (about 4 times faster)
+  - Python wheels for VapourSynth R74 and newer: Windows x64, macOS, Linux x86-64 and aarch64 (issue #4)
+  - Builds for Windows ARM64, macOS (arm64 and x86-64), Linux (x86-64 and aarch64, glibc 2.27 or newer), and Windows XP and 7
+  - Source: common core for AviSynth and VapourSynth, Visual Studio 2026 solution, new CMake files, tests
+  - Update documentation
+
 - (20250108 v1.1)
   - Fix SCSelect (VapourSynth)
 
