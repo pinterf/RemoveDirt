@@ -3,7 +3,8 @@
 //   plugin_test <plugin file, full path> [rounds]
 //
 // The program is a small host of both. It loads AviSynth+ and VapourSynth (R55 or newer, API 4) at run time, one of them is
-// enough. Its own clips go through the filters with random formats, sizes, clips and parameters. Checked:
+// enough. Classic AviSynth 2.6 can be used, too, with its 8 bit formats. The clips of the program go through the filters with
+// random formats, sizes, clips and parameters. Checked:
 // - every plane of every frame is what the core makes from the right frames of the right clips (core_test checks the core)
 // - the same with many threads: Prefetch(4) in AviSynth+, all frames at once in VapourSynth
 // - VapourSynth: the frame properties, no message about frames or nodes which were not released, and no frame of
@@ -325,6 +326,13 @@ AVS_Value avs_eval(const std::string& script) {
   return avs.avs_invoke(env, "Eval", avs_new_value_string(avs.avs_save_string(env, script.c_str(), -1)), nullptr);
 }
 
+bool avs_supports(const Format& format) {
+  AVS_Value value = avs_eval(std::string("BlankClip(length=1, width=64, height=64, pixel_type=\"") + format.name + "\")");
+  const bool clip = avs.avs_val_is_clip(value);
+  avs.avs_release_value(value);
+  return clip;
+}
+
 void avs_set_source(const std::string& name, const Source& s) {
   AVS_Value blank = avs_eval("BlankClip(length=" + std::to_string(s.frames) + ", width=" + std::to_string(s.width) + ", height=" +
     std::to_string(s.height) + ", pixel_type=\"" + s.format.name + "\")");
@@ -495,6 +503,10 @@ int test_vapoursynth(const Call& call, const std::vector<Expected>& expected) {
 // ------------------------------------------------------------
 
 void test_filters(int rounds) {
+  bool avs_formats[std::size(formats)] = {};
+  for (size_t i = 0; i < std::size(formats); ++i)
+    avs_formats[i] = env && avs_supports(formats[i]);
+  const bool prefetch = env && avs.avs_function_exists(env, "Prefetch");
   int avs_frames = 0, prefetch_frames = 0, vs_frames = 0, calls[2] = {}, returned[2] = {}, processed = 0;
   for (int round = 0; round < rounds; ++round) {
     const Call call = random_call();
@@ -505,9 +517,10 @@ void test_filters(int rounds) {
       returned[call.select] += expected.back().returned;
       processed += !expected.back().returned;
     }
-    if (env) {
+    const auto format = std::find_if(std::begin(formats), std::end(formats), [&](const Format& f) { return f.name == call.clips[0]->format.name; });
+    if (avs_formats[format - std::begin(formats)]) {
       avs_frames += test_avisynth(call, expected, false);
-      if (round % 4 == 0)
+      if (prefetch && round % 4 == 0)
         prefetch_frames += test_avisynth(call, expected, true);
     }
     if (core && !call.clips[0]->format.alpha)
@@ -539,7 +552,7 @@ void test_errors() {
   };
   int caught = 0, tested = 0;
   for (const Call& call : calls) {
-    if (env) {
+    if (env && avs_supports(call.clips[0]->format)) {
       ++tested;
       for (size_t i = 0; i < call.clips.size(); ++i)
         if (call.clips[i])
@@ -612,6 +625,8 @@ int main(int argc, char** argv) {
     printf("AviSynth interface %d.%d\n", avs.interface_version, avs.interface_bugfix);
     avs_eval("ClearAutoloadDirs()");
     AVS_Value loaded = avs_eval(std::string("LoadPlugin(\"") + argv[1] + "\")");
+    if (avs.avs_val_is_error(loaded)) // classic AviSynth 2.6 has another function for C plugins
+      loaded = avs_eval(std::string("LoadCPlugin(\"") + argv[1] + "\")");
     if (avs.avs_val_is_error(loaded)) {
       printf("AviSynth: %s\n", avs.avs_get_as_error(loaded));
       return 1;
