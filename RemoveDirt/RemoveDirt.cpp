@@ -22,6 +22,7 @@
 #include "emmintrin.h"
 #include "immintrin.h"
 #endif
+#include <algorithm>
 #include <cstdint>
 #include <cassert>
 #include <cmath>
@@ -76,6 +77,7 @@
 
 #ifdef _WIN32
 #define VC_EXTRALEAN
+#define NOMINMAX
 #include <Windows.h>
 #endif
 #include <stdlib.h>
@@ -328,6 +330,7 @@ class FrameState
 public:
   unsigned char *blockproperties; // flags of the blocks. Lines of hblocks + 1, with a margin on each side: BMARGIN
   uint32_t *isum;                 // hblocks * vblocks, for markneighbours
+  uint32_t *column_sum;           // hblocks, for markneighbours
   int motionblocks = 0;
   int distblocks = 0;
   int restored_blocks = 0;
@@ -338,13 +341,14 @@ public:
     const size_t nline = hblocks + 1;
     const size_t properties_size = nline * (vblocks + 2);
     const size_t isum_offset = (properties_size + ALIGNMENT - 1) / ALIGNMENT * ALIGNMENT;
-    const size_t size = isum_offset + sizeof(uint32_t) * hblocks * vblocks;
+    const size_t size = isum_offset + sizeof(uint32_t) * hblocks * (vblocks + 1);
     // aligned by hand: the aligned operator new of C++17 is not available with every compiler and target
     buffer.reset(new unsigned char[size + ALIGNMENT - 1]);
     unsigned char *area = buffer.get() + (ALIGNMENT - reinterpret_cast<uintptr_t>(buffer.get()) % ALIGNMENT) % ALIGNMENT;
     memset(area, BMARGIN, properties_size);
     blockproperties = area + nline;
     isum = reinterpret_cast<uint32_t *>(area + isum_offset);
+    column_sum = isum + static_cast<size_t>(hblocks) * vblocks;
   }
 };
 
@@ -465,7 +469,7 @@ public:
 class MotionDetectionDist : public MotionDetection
 {
   uint32_t tolerance;
-  int dist, dist1, dist2, hinterior, vinterior, colinc, isumline, isuminc1, isuminc2;
+  int dist;
   using fn_processneighbours_t = void(MotionDetectionDist::*)(FrameState &) const;
 
   fn_processneighbours_t processneighbours;
@@ -558,102 +562,56 @@ public:
       dmode = 0;
     }
     processneighbours = neighbourproc[dmode];
-    dist2 = (dist1 = (dist = _dist) + 1) + 1;
-    isumline = hblocks * sizeof(uint32_t);
-    int d = dist1 + dist;
-    tolerance = ((uint32_t)d * (uint32_t)d * (uint32_t)_tolerance * MOTION_FLAG1) / 100;
-    hinterior = hblocks - d;
-    vinterior = vblocks - d;
-    colinc = 1 - (vblocks * nline);
-    isuminc1 = (1 - (vinterior + dist)*hblocks) * sizeof(uint32_t);
-    isuminc2 = (1 - vblocks * hblocks) * sizeof(uint32_t);
+    dist = std::min(_dist, 65535); // larger than any frame
+    const uint64_t window = 2 * static_cast<uint64_t>(dist) + 1;
+    tolerance = static_cast<uint32_t>(std::min<uint64_t>(window * window * _tolerance * MOTION_FLAG1 / 100, UINT32_MAX));
   }
 };
 
+// Sums the flags in a window of (2 * dist + 1) x (2 * dist + 1) blocks around each block, and sets MOTION_FLAG2 where the
+// sum exceeds the tolerance. First the rows, then the columns, with moving sums: the time does not depend on dist.
+// The window is cut at the edges of the frame, it can also be larger than the frame.
 void MotionDetectionDist::markneighbours(FrameState &state) const
 {
-  unsigned char *begin = state.blockproperties;
-  unsigned char *end = begin;
-  uint32_t  *isum2 = state.isum;
-
-  int   j = vblocks;
-  do
+  const unsigned char *flags = state.blockproperties;
+  uint32_t *isum = state.isum;
+  for (int y = 0; y < vblocks; y++)
   {
     uint32_t sum = 0;
-    int i = dist;
-    do
+    for (int x = 0; x < std::min(dist, hblocks); x++)
+      sum += flags[x];
+    for (int x = 0; x < hblocks; x++)
     {
-      sum += *end++;
-    } while (--i);
+      if (x + dist < hblocks) sum += flags[x + dist];
+      if (x > dist) sum -= flags[x - dist - 1];
+      isum[x] = sum;
+    }
+    flags += nline;
+    isum += hblocks;
+  }
 
-    i = dist1;
-    do
-    {
-      *isum2++ = (sum += *end++);
-    } while (--i);
+  uint32_t *column_sum = state.column_sum;
+  const auto add_line = [&](int y) {
+    const uint32_t *line = state.isum + static_cast<size_t>(hblocks) * y;
+    for (int x = 0; x < hblocks; x++) column_sum[x] += line[x];
+  };
+  const auto subtract_line = [&](int y) {
+    const uint32_t *line = state.isum + static_cast<size_t>(hblocks) * y;
+    for (int x = 0; x < hblocks; x++) column_sum[x] -= line[x];
+  };
 
-    i = hinterior;
-    do
-    {
-      *isum2++ = (sum += *end++ - *begin++);
-    } while (--i);
-
-    i = dist;
-    do
-    {
-      *isum2++ = (sum -= *begin++);
-    } while (--i);
-
-    begin += dist2;
-    end++;
-  } while (--j);
-
-  uint32_t * isum1 = isum2 = state.isum;
-  begin = state.blockproperties;
-  j = hblocks;
-  do
+  std::fill_n(column_sum, hblocks, 0u);
+  for (int y = 0; y < std::min(dist, vblocks); y++)
+    add_line(y);
+  unsigned char *properties = state.blockproperties;
+  for (int y = 0; y < vblocks; y++)
   {
-    uint32_t sum = 0;
-    int i = dist;
-    do
-    {
-      sum += *isum2;
-      isum2 = (uint32_t*)((char*)isum2 + isumline);
-    } while (--i);
-
-    i = dist1;
-    do
-    {
-      sum += *isum2;
-      isum2 = (uint32_t*)((char*)isum2 + isumline);
-      if (sum > tolerance) *begin |= MOTION_FLAG2;
-      begin += nline;
-    } while (--i);
-
-    i = vinterior;
-    do
-    {
-      sum += *isum2 - *isum1;
-      isum2 = (uint32_t*)((char*)isum2 + isumline);
-      isum1 = (uint32_t*)((char*)isum1 + isumline);
-      if (sum > tolerance) *begin |= MOTION_FLAG2;
-      begin += nline;
-    } while (--i);
-
-    i = dist;
-    do
-    {
-      sum -= *isum1;
-      isum1 = (uint32_t*)((char*)isum1 + isumline);
-      if (sum > tolerance) *begin |= MOTION_FLAG2;
-      begin += nline;
-    } while (--i);
-
-    begin += colinc;
-    isum1 = (uint32_t*)((char*)isum1 + isuminc1);
-    isum2 = (uint32_t*)((char*)isum2 + isuminc2);
-  } while (--j);
-
+    if (y + dist < vblocks) add_line(y + dist);
+    if (y > dist) subtract_line(y - dist - 1);
+    for (int x = 0; x < hblocks; x++)
+      if (column_sum[x] > tolerance) properties[x] |= MOTION_FLAG2;
+    properties += nline;
+  }
 }
 
 template<typename pixel_t>
@@ -1874,6 +1832,8 @@ AVSValue InitRemoveDirt(RestoreMotionBlocks *filter, AVSValue args, IScriptEnvir
   }
 
   const int dist = args[DIST].AsInt(DEFAULT_DIST);
+  if (dist < 0)
+    env->ThrowError("RemoveDirt: dist must not be negative");
   const int tolerance = args[TOLERANCE].AsInt(DEFAULT_TOLERANCE);
   const int dmode = args[DMODE].AsInt(0);
   const int mthreshold = args[MTHRES].AsInt(DEFAULT_MTHRESHOLD);
@@ -2349,6 +2309,8 @@ static void VS_CC restoreMotionBlocksCreate(const VSMap* in, VSMap* out, void* u
   // int dist = args[DIST].AsInt(DEFAULT_DIST);
   int dist = vsapi->mapGetIntSaturated(in, "dist", 0, &err);
   if (err) dist = DEFAULT_DIST;
+  if (dist < 0)
+    RETERROR("RestoreMotionBlocks: dist must not be negative!");
 
   // int tolerance = args[TOLERANCE].AsInt(DEFAULT_TOLERANCE);
   int tolerance = vsapi->mapGetIntSaturated(in, "tolerance", 0, &err);
