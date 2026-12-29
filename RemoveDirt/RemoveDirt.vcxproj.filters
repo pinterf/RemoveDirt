@@ -57,24 +57,36 @@
     <ClInclude Include="include\avisynth_c_loader_common.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="common.h">
+    <ClInclude Include="rd_core.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="cpufeatures.h">
+    <ClInclude Include="rd_cpu.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="planar.h">
+    <ClInclude Include="rd_filter.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="rd_kernels.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="common.cpp">
+    <ClCompile Include="avs_plugin.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="cpufeatures.cpp">
+    <ClCompile Include="rd_core.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="RemoveDirt.cpp">
+    <ClCompile Include="rd_cpu.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="rd_filter.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="rd_kernels_sse2.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="vs_plugin.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
@@ -82,5 +94,10 @@
     <ResourceCompile Include="RemoveDirt.rc">
       <Filter>Resource Files</Filter>
     </ResourceCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="RemoveDirt_win32.def">
+      <Filter>Source Files</Filter>
+    </None>
   </ItemGroup>
 </Project>

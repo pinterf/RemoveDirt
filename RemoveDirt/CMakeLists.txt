@@ -105,7 +105,7 @@ endif()
 
 # Specify include directories
 target_include_directories(${ProjectName} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-#dedicated include dir for avisynth.h, VapourSynth4.h
+#dedicated include dir for avisynth_c.h, VapourSynth4.h
 target_include_directories(${ProjectName} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 # Windows DLL dependencies 
@@ -113,7 +113,8 @@ if (MSVC OR MINGW)
   target_link_libraries(${ProjectName} "uuid" "winmm" "vfw32" "msacm32" "gdi32" "user32" "advapi32" "ole32" "imagehlp")
 else()
   #non Windows
-  target_link_libraries(${ProjectName})
+  # avisynth_c_loader.hpp: dlopen
+  target_link_libraries(${ProjectName} ${CMAKE_DL_LIBS})
   # "pthread"  "dl"
 endif()
 

@@ -1,0 +1,5 @@
+; Win32 (x86) MSVC and ClangCL builds only. Classic AviSynth 2.6 (LoadCPlugin) looks up avisynth_c_plugin_init@4
+; or avisynth_c_plugin_init, MSVC exports the __stdcall entry point as _avisynth_c_plugin_init@4: this adds the alias.
+; AviSynth+ finds any of the three names. MinGW exports avisynth_c_plugin_init@4 itself, no .def needed there.
+EXPORTS
+  avisynth_c_plugin_init@4 = _avisynth_c_plugin_init@4

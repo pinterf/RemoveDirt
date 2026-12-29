@@ -12,7 +12,6 @@ FILE(GLOB RemoveDirt_Sources RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
 IF( MSVC OR MINGW )
     # Export definitions in general are not needed on x64 and only cause warnings,
     # unfortunately we still must need a .def file for some COM functions.
-    # NO C interface for this plugin
     # if(CMAKE_SIZEOF_VOID_P EQUAL 8)
     #  LIST(APPEND RemoveDirt_Sources "RemoveDirt64.def")
     # else()
