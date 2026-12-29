@@ -686,7 +686,7 @@ template<typename pixel_t, int blksizeX>
 uint32_t horizontal_diff_chroma_C(const uint8_t *u, const uint8_t *v, intptr_t pitch)
 {
   assert(blksizeX == 4 || blksizeX == 8);
-  return Sad_C<blksizeX, 1, pixel_t>(u, pitch, u + pitch, pitch) + Sad_C<4, 1, pixel_t>(v, pitch, v + pitch, pitch);
+  return Sad_C<blksizeX, 1, pixel_t>(u, pitch, u + pitch, pitch) + Sad_C<blksizeX, 1, pixel_t>(v, pitch, v + pitch, pitch);
   // as of v0.9.2 no internal downscaling occurs for YV24 (for having the subsampled YV12 or YV16 result), cthreshold_h is scaled instead
 }
 
