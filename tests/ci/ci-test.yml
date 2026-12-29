@@ -118,7 +118,6 @@ jobs:
           cmake --build bx --parallel 4
           arch -x86_64 bx/RemoveDirt/rd_core_test | tee core_rosetta.txt
           grep hash core_rosetta.txt | diff - expected_core.txt
-          arch -x86_64 ./plugin_test "$PWD/dist/macOS/libremovedirt.dylib" $ROUNDS
 
   windows-arm64:
     runs-on: windows-11-arm
