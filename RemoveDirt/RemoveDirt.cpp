@@ -1734,6 +1734,7 @@ class RemoveDirt : public Postprocessing
 public:
 
   bool grey;
+  bool uses_chroma() const { return !grey || show; }
   int   ProcessFrame(const processFrameParams& frameParams, int frame) const; // can be called from any thread
 
   RemoveDirt(int _width, int _height, int dist, int tolerance, int dmode, uint32_t threshold, int noise, int noisy, int pthreshold, int cthreshold, bool _grey, bool _show, bool debug, 
@@ -1818,7 +1819,7 @@ PVideoFrame RestoreMotionBlocks::GetFrame(int n, IScriptEnvironment* env)
   frameParams.destPitchY = df->GetPitch(PLANAR_Y);
   frameParams.srcY = rf->GetReadPtr(PLANAR_Y);
   frameParams.srcPitchY = rf->GetPitch(PLANAR_Y);
-  if (!rd->grey) {
+  if (rd->uses_chroma()) {
     frameParams.destU = df->GetWritePtr(PLANAR_U);
     frameParams.destV = df->GetWritePtr(PLANAR_V);
     frameParams.destPitchUV = df->GetPitch(PLANAR_U);
@@ -1900,7 +1901,7 @@ AVSValue InitRemoveDirt(RestoreMotionBlocks *filter, AVSValue args, IScriptEnvir
   const int pthreshold = args[PTHRES].AsInt(DEFAULT_PTHRESHOLD);
   const int cthreshold = args[CTHRES].AsInt(pthreshold);
   const bool grey = vi.IsY() || args[GREY].AsBool(false); // fallback to compulsory grey mode
-  const bool show = args[SHOW].AsBool(false);
+  const bool show = !vi.IsY() && args[SHOW].AsBool(false); // it colours the chroma
   const bool debug = args[DEBUG].AsBool(false);
   const int bitpercomponent = vi.BitsPerComponent();
   const int gmthreshold = args[GMTHRES].AsInt(DEFAULT_GMTHRESHOLD);
@@ -2246,7 +2247,7 @@ static const VSFrame* VS_CC restoreMotionBlocksGetFrame(int n, int activationRea
     frameParams.destPitchY = vsapi->getStride(df, 0); // df->GetPitch(PLANAR_Y);
     frameParams.srcY = vsapi->getReadPtr(rf, 0); // rf->GetReadPtr(PLANAR_Y);
     frameParams.srcPitchY = vsapi->getStride(rf, 0); // rf->GetPitch(PLANAR_Y);
-    if (!d->rd->grey) {
+    if (d->rd->uses_chroma()) {
       frameParams.destU = vsapi->getWritePtr(df, 1); // df->GetWritePtr(PLANAR_U);
       frameParams.destV = vsapi->getWritePtr(df, 2); // df->GetWritePtr(PLANAR_V);
       frameParams.destPitchUV = vsapi->getStride(df, 1); // df->GetPitch(PLANAR_U);
@@ -2406,6 +2407,7 @@ static void VS_CC restoreMotionBlocksCreate(const VSMap* in, VSMap* out, void* u
   // bool show = args[SHOW].AsBool(false);
   bool show = (1 == vsapi->mapGetIntSaturated(in, "show", 0, &err));
   if (err) show = false;
+  if (vi->format.colorFamily == cfGray) show = false; // it colours the chroma
 
   // bool debug = args[DEBUG].AsBool(false);
   bool debug = (1 == vsapi->mapGetIntSaturated(in, "debug", 0, &err));
