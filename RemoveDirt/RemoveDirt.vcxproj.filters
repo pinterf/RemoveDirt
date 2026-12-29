@@ -83,6 +83,9 @@
     <ClCompile Include="rd_filter.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="rd_kernels_avx2.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="rd_kernels_sse2.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

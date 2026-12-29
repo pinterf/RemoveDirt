@@ -51,6 +51,7 @@ inline float add_float_lanes(const float* s) {
 extern const Kernels kernels_c;
 #ifdef INTEL_INTRINSICS
 extern const Kernels kernels_sse2;
+extern const Kernels kernels_avx2;
 #endif
 
 const Kernels& select_kernels(const CpuFeatures& cpu);

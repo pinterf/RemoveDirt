@@ -94,6 +94,8 @@ const Kernels kernels_c = {
 
 const Kernels& select_kernels(const CpuFeatures& cpu) {
 #ifdef INTEL_INTRINSICS
+  if (cpu.avx2)
+    return kernels_avx2;
   if (cpu.sse2)
     return kernels_sse2;
 #endif

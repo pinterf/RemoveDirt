@@ -51,6 +51,9 @@
     <ClCompile Include="rd_core.cpp" />
     <ClCompile Include="rd_cpu.cpp" />
     <ClCompile Include="rd_filter.cpp" />
+    <ClCompile Include="rd_kernels_avx2.cpp">
+      <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
+    </ClCompile>
     <ClCompile Include="rd_kernels_sse2.cpp" />
     <ClCompile Include="vs_plugin.cpp" />
   </ItemGroup>
