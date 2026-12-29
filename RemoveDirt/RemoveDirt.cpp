@@ -2001,8 +2001,8 @@ int64_t calculate_sad_8_or_16_sse2(const BYTE* cur_ptr, intptr_t cur_pitch, cons
     for (int x = 0; x < mod16_width; x += 16)
     {
       __m128i src1, src2;
-      src1 = _mm_load_si128((__m128i *) (cur_ptr + x));   // 16 bytes or 8 words
-      src2 = _mm_load_si128((__m128i *) (other_ptr + x));
+      src1 = _mm_loadu_si128((__m128i *) (cur_ptr + x));  // 16 bytes or 8 words
+      src2 = _mm_loadu_si128((__m128i *) (other_ptr + x));
       if constexpr (sizeof(pixel_t) == 1) {
         sum = _mm_add_epi32(sum, _mm_sad_epu8(src1, src2)); // sum0_32, 0, sum1_32, 0
       }
@@ -2659,13 +2659,13 @@ static void VS_CC sCSelectCreate(const VSMap* in, VSMap* out, void* userData, VS
   d->global_motion = vsapi->mapGetNode(in, "gmotion", 0, nullptr); // not optional
 
   if (!vsh::isSameVideoInfo(vi, vsapi->getVideoInfo(d->scene_begin)))
-    RETERROR_SCSELECT("RestoreMotionBlocks: Video formats or size do not match: sbegin clip!");
+    RETERROR_SCSELECT("SCSelect: Video formats or size do not match: sbegin clip!");
 
   if (!vsh::isSameVideoInfo(vi, vsapi->getVideoInfo(d->scene_end)))
-    RETERROR_SCSELECT("RestoreMotionBlocks: Video formats or size do not match: send clip!");
+    RETERROR_SCSELECT("SCSelect: Video formats or size do not match: send clip!");
 
   if (!vsh::isSameVideoInfo(vi, vsapi->getVideoInfo(d->global_motion)))
-    RETERROR_SCSELECT("RestoreMotionBlocks: Video formats or size do not match: gmotion clip!");
+    RETERROR_SCSELECT("SCSelect: Video formats or size do not match: gmotion clip!");
 
   d->width = vi->width;
   d->height = vi->height;

@@ -6,6 +6,7 @@
 #else
 #include <cstdio>
 #endif
+#include <cstdarg>
 #include <stdint.h>
 #include <stdio.h>
 
@@ -14,16 +15,12 @@ void debug_printf(const char *format, ...)
   char buffer[200];
   va_list   args;
   va_start(args, format);
-#ifdef _WIN32
-  vsprintf_s(buffer, format, args);
-#else
-  vsprintf(buffer, format, args);
-#endif
+  vsnprintf(buffer, sizeof(buffer), format, args);
   va_end(args);
 #ifdef _WIN32
-  OutputDebugString(buffer);
+  OutputDebugStringA(buffer);
 #else
-  fprintf(stderr, buffer);
+  fputs(buffer, stderr);
 #endif
 }
 
