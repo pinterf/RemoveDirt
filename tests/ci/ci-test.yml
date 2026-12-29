@@ -1,0 +1,137 @@
+# Test of the cross-built plugin (build_release.bat) on GitHub's macOS and Windows ARM64 machines.
+# Lives only on a throwaway branch (see README.md here), next to the built files and a source snapshot;
+# it runs when that branch is pushed.
+name: Platform test
+
+on:
+  push:
+    branches: [ci-test]
+
+permissions:
+  contents: read
+
+env:
+  AVS_RELEASE: https://github.com/pinterf/AviSynthPlus/releases/download/v3.7.7pre-r5193
+  AVS_NAME: AviSynthPlus_3.7.7pre_r5193_20261223
+  AVS_SOURCE: adcfaa29e112ae1b0d7221f8548998ca66625649 # AviSynth+ for Apple silicon, see "Build AviSynth+"
+  VS_VERSION: 83       # VapourSynth, the Python package
+  ROUNDS: 500
+
+defaults:
+  run:
+    shell: bash   # with pipefail
+
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]   # Apple silicon, Intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System
+        run: |
+          sw_vers
+          uname -m
+          sysctl -n machdep.cpu.brand_string
+          sysctl -n machdep.cpu.leaf7_features 2>/dev/null || true
+          clang++ --version
+
+      - name: The cross-built dylib (both architectures, signature, imports, minimum macOS)
+        run: |
+          D=dist/macOS/libremovedirt.dylib
+          lipo "$D" -verify_arch arm64 x86_64
+          codesign -dv "$D" 2>&1 | grep -E 'Format|Signature' || true
+          otool -L "$D"
+          for a in arm64 x86_64; do otool -arch $a -l "$D" | grep -A4 LC_BUILD_VERSION | grep -E 'minos|sdk'; done
+
+      - name: Native build (Apple clang)
+        run: |
+          cmake -S src -B b -DCMAKE_BUILD_TYPE=Release -DRD_BUILD_TESTS=ON -DCMAKE_CXX_FLAGS=-Wall
+          cmake --build b --parallel 4
+
+      - name: Core test
+        run: |
+          b/RemoveDirt/rd_core_test | tee core.txt
+          grep hash core.txt | diff - expected_core.txt
+
+      - name: Install AviSynth+, build the test host
+        if: ${{ !cancelled() }}
+        run: |
+          curl -fsSL --retry 3 -o avs.pkg "$AVS_RELEASE/${AVS_NAME}_macOS_10.15%2B_universal.pkg"
+          sudo installer -pkg avs.pkg -target /
+          ls -la /usr/local/lib/libavisynth*
+          # the C code only: the reference
+          clang++ -std=c++17 -O2 -Wall -arch arm64 -arch x86_64 -Isrc/RemoveDirt -Isrc/RemoveDirt/include src/tests/plugin_test.cpp src/RemoveDirt/rd_core.cpp src/RemoveDirt/rd_cpu.cpp -o plugin_test
+
+      # The test packages r5164-r5193, cross-built on Windows, abort at any script error on arm64: they were linked by lld
+      # without -dead_strip. Native builds are right, so are cross builds from a7687ac1 on: not needed with a newer package
+      - name: Build AviSynth+ (Apple silicon only)
+        if: ${{ !cancelled() && runner.arch == 'ARM64' }}
+        run: |
+          # not a shallow clone: the version number comes from the tags and the history
+          git clone -q --filter=blob:none --no-checkout https://github.com/AviSynth/AviSynthPlus.git avs && cd avs
+          git checkout -q $AVS_SOURCE
+          cmake -S . -B b -DCMAKE_BUILD_TYPE=Release -DENABLE_PLUGINS=OFF -DCMAKE_INSTALL_PREFIX="$PWD/../avs_native" > cmake.txt || { cat cmake.txt; exit 1; }
+          cmake --build b --parallel 4 > build.txt 2>&1 || { tail -50 build.txt; exit 1; }
+          cmake --install b > /dev/null
+          ls -la ../avs_native/lib
+
+      # DYLD_LIBRARY_PATH (set for the test programs only): avs_native before /usr/local/lib, on Intel it does not exist.
+      # macOS does not search /usr/local/lib by itself for a name without path
+      - name: VapourSynth
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -m pip download -q --no-deps --only-binary=:all: --python-version 3.12 --platform macosx_13_0_$(uname -m) -d whl vapoursynth==$VS_VERSION
+          unzip -q whl/*.whl -d vs
+          ln -s libvapoursynth.4.dylib vs/vapoursynth/libvapoursynth.dylib
+          ls -la vs/vapoursynth/*.dylib
+
+      - name: The cross-built dylib in AviSynth+ and VapourSynth
+        if: ${{ !cancelled() }}
+        run: |
+          DYLD_LIBRARY_PATH="$PWD/avs_native/lib:/usr/local/lib:$PWD/vs/vapoursynth" ./plugin_test "$PWD/dist/macOS/libremovedirt.dylib" $ROUNDS | tee plugin_cross.txt
+          if grep 'not found' plugin_cross.txt; then exit 1; fi   # both hosts are needed here
+
+      - name: The native dylib in AviSynth+ and VapourSynth
+        if: ${{ !cancelled() }}
+        run: |
+          DYLD_LIBRARY_PATH="$PWD/avs_native/lib:/usr/local/lib:$PWD/vs/vapoursynth" ./plugin_test "$PWD/b/RemoveDirt/libremovedirt.dylib" $ROUNDS
+
+      - name: x86_64 under Rosetta 2 (Apple silicon only)
+        if: ${{ !cancelled() && runner.arch == 'ARM64' }}
+        continue-on-error: true   # Rosetta may be missing
+        run: |
+          sudo softwareupdate --install-rosetta --agree-to-license || true
+          cmake -S src -B bx -DCMAKE_BUILD_TYPE=Release -DRD_BUILD_TESTS=ON -DCMAKE_OSX_ARCHITECTURES=x86_64
+          cmake --build bx --parallel 4
+          arch -x86_64 bx/RemoveDirt/rd_core_test | tee core_rosetta.txt
+          grep hash core_rosetta.txt | diff - expected_core.txt
+          arch -x86_64 ./plugin_test "$PWD/dist/macOS/libremovedirt.dylib" $ROUNDS
+
+  windows-arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System
+        run: |
+          uname -a
+          echo "$PROCESSOR_IDENTIFIER, $NUMBER_OF_PROCESSORS processors"
+
+      - name: Core test
+        run: |
+          dist/ARM64/core_test.exe | tr -d '\r' | tee core.txt
+          grep hash core.txt | diff - expected_core.txt
+
+      - name: The DLL in AviSynth+
+        if: ${{ !cancelled() }}
+        run: |
+          curl -fsSL --retry 3 -o avs.7z "$AVS_RELEASE/$AVS_NAME-filesonly.7z"
+          7z e -y -odist/ARM64 avs.7z "$AVS_NAME-filesonly/arm64/bin/AviSynth.dll" | tail -3
+          cd dist/ARM64
+          ./plugin_test.exe RemoveDirt.dll $ROUNDS
