@@ -31,10 +31,6 @@
 // Part 1: options at compile time
 //
 
-//#define TEST_BLOCKCOMPARE
-//#define TEST_VERTICAL_DIFF
-//#define TEST_VERTICAL_DIFF_CHROMA
-
 #define MOTIONBLOCKWIDTH  8
 #define MOTIONBLOCKHEIGHT 8
 
@@ -48,18 +44,12 @@
 #define MOTION_FLAG3    (MOTION_FLAGP | TO_CLEAN)
 #define MOTION_FLAGS    (MOTION_FLAG | MOTION_FLAGN | MOTION_FLAGP)
 
-#define U_N                 54u     // green
+#define U_N                 54      // green
 #define V_N                 34
 #define U_M                 90      // red
 #define V_M                 240
 #define U_P                 240     // blue
 #define V_P                 110
-#define u_ncolor            (U_N + (U_N << 8) + (U_N << 16) + (U_N << 24))
-#define v_ncolor            (V_N + (V_N << 8) + (V_N << 16) + (V_N << 24))
-#define u_mcolor            (U_M + (U_M << 8) + (U_M << 16) + (U_M << 24))
-#define v_mcolor            (V_M + (V_M << 8) + (V_M << 16) + (V_M << 24))
-#define u_pcolor            (U_P + (U_P << 8) + (U_P << 16) + (U_P << 24))
-#define v_pcolor            (V_P + (V_P << 8) + (V_P << 16) + (V_P << 24))
 
 #define DEFAULT_GMTHRESHOLD 80
 #define DEFAULT_DIST        1
@@ -352,6 +342,29 @@ public:
   }
 };
 
+// A part of a picture with the size W x H, where only w x h pixels exist: the missing ones are the repeated last column
+// and row. For the incomplete blocks at the right and at the bottom, and for their edges.
+template<typename pixel_t, int W, int H>
+class PaddedBlock
+{
+  alignas(16) pixel_t data[H][W];
+
+public:
+  static constexpr intptr_t pitch = W * sizeof(pixel_t);
+
+  PaddedBlock(const BYTE *p, intptr_t src_pitch, int w, int h)
+  {
+    for (int y = 0; y < H; y++)
+    {
+      const pixel_t *src = reinterpret_cast<const pixel_t *>(p + src_pitch * std::min(y, h - 1));
+      for (int x = 0; x < W; x++)
+        data[y][x] = src[std::min(x, w - 1)];
+    }
+  }
+
+  const BYTE *ptr() const { return reinterpret_cast<const BYTE *>(data); }
+};
+
 class   MotionDetection
 {
 protected:
@@ -359,7 +372,8 @@ protected:
 public:
   uint32_t threshold;
   int noise;
-  int   linewidth;
+  int   linewidth; // of the blocks: can be more than the width of the frame
+  int   last_width, last_height; // the existing pixels of the last block in a line and in a column: 1 to 8
   uint32_t (*blockcompare)(const BYTE *p1, intptr_t pitch1, const BYTE *p2, intptr_t pitch2, int noise);
   int   hblocks, vblocks;
 
@@ -378,19 +392,24 @@ public:
     intptr_t inc2 = MOTIONBLOCKHEIGHT * pitch2 - linewidth * pixelsize;
     unsigned char *properties = state.blockproperties;
 
-    int j = vblocks;
-    do
+    for (int y = 0; y < vblocks; y++)
     {
-      int i = hblocks;
-      do
+      const int h = block_height(y);
+      for (int x = 0; x < hblocks; x++)
       {
+        const int w = block_width(x);
+        uint32_t difference;
+        if (w == MOTIONBLOCKWIDTH && h == MOTIONBLOCKHEIGHT)
+          difference = blockcompare(p1, pitch1, p2, pitch2, noise);
+        else
+        {
+          using Block = PaddedBlock<pixel_t, MOTIONBLOCKWIDTH, MOTIONBLOCKHEIGHT>;
+          const Block block1(p1, pitch1, w, h), block2(p2, pitch2, w, h);
+          difference = blockcompare(block1.ptr(), Block::pitch, block2.ptr(), Block::pitch, noise);
+        }
+
         properties[0] = 0;
-#ifdef  TEST_BLOCKCOMPARE
-        int d;
-        if ((d = blockcompare(p1, pitch1, p2, pitch2, noise) - blockcompare_C(p1, pitch1, p2, pitch2, noise)) != 0)
-          debug_printf("blockcompare test fails with difference = %i\n", d);
-#endif
-        if (blockcompare(p1, pitch1, p2, pitch2, noise) >= threshold)
+        if (difference >= threshold)
         {
           properties[0] = MOTION_FLAG1;
           ++state.motionblocks;
@@ -399,18 +418,23 @@ public:
         p1 += MOTIONBLOCKWIDTH * pixelsize;
         p2 += MOTIONBLOCKWIDTH * pixelsize;
         ++properties;
-      } while (--i);
+      }
       p1 += inc1;
       p2 += inc2;
       ++properties;
-    } while (--j);
+    }
   }
+
+  int block_width(int x) const { return x == hblocks - 1 ? last_width : MOTIONBLOCKWIDTH; }
+  int block_height(int y) const { return y == vblocks - 1 ? last_height : MOTIONBLOCKHEIGHT; }
 
   MotionDetection(int   width, int height, uint32_t _threshold, int _noise, int _noisy, int _bits_per_pixel, bool useSSE2) : threshold(_threshold), noise(_noise), bits_per_pixel(_bits_per_pixel)
   {
-    linewidth = width;
-    hblocks = width / MOTIONBLOCKWIDTH;
-    vblocks = height / MOTIONBLOCKHEIGHT;
+    hblocks = (width + MOTIONBLOCKWIDTH - 1) / MOTIONBLOCKWIDTH;
+    vblocks = (height + MOTIONBLOCKHEIGHT - 1) / MOTIONBLOCKHEIGHT;
+    linewidth = hblocks * MOTIONBLOCKWIDTH;
+    last_width = width - (hblocks - 1) * MOTIONBLOCKWIDTH;
+    last_height = height - (vblocks - 1) * MOTIONBLOCKHEIGHT;
 
     if (bits_per_pixel == 8) {
       blockcompare_C = SADcompare_C<uint8_t, 8, 8>;
@@ -1195,16 +1219,25 @@ void copy_chroma_core(BYTE *destu, BYTE *destv, intptr_t dpitch, const BYTE *src
   Copy_C<blksizeX, blksizeY, pixel_t>(destv, dpitch, srcv, spitch);
 }
 
-template<int blksizeY>
-void inline colorise(BYTE *u, BYTE *v, intptr_t pitch, uint32_t ucolor, uint32_t vcolor)
+// The existing part of an incomplete block
+static void copy_part(BYTE *dest, intptr_t dpitch, const BYTE *src, intptr_t spitch, int rowsize, int height)
 {
-  for(int i = 0; i < blksizeY; i++)
+  for (int y = 0; y < height; y++)
   {
-    *(uint32_t*)u = ucolor; // 4 bytes
-    *(uint32_t*)v = vcolor;
-    u += pitch;
-    v += pitch;
-  };
+    memcpy(dest, src, rowsize);
+    dest += dpitch;
+    src += spitch;
+  }
+}
+
+template<typename pixel_t>
+static void colorise(BYTE *plane, intptr_t pitch, int width, int height, int color)
+{
+  for (int y = 0; y < height; y++)
+  {
+    std::fill_n(reinterpret_cast<pixel_t *>(plane), width, static_cast<pixel_t>(color));
+    plane += pitch;
+  }
 }
 
 class   Postprocessing
@@ -1224,6 +1257,50 @@ class   Postprocessing
   uint32_t (*vertical_diff_chroma)(const BYTE *u, const BYTE *v, intptr_t pitch);
   void (*copy_chroma)(BYTE *destu, BYTE *destv, intptr_t dpitch, const BYTE *srcu, const BYTE *srcv, intptr_t spitch);
   uint32_t (*vertical_diff_chroma_C)(const BYTE *u, const BYTE *v, intptr_t pitch);
+
+  // Differences along an edge. If the block is incomplete, only the first "size" lines (or columns) of the edge exist
+
+  template<typename pixel_t>
+  uint32_t vertical_edge(const BYTE *p, intptr_t pitch, int size) const
+  {
+    if (size == MOTIONBLOCKHEIGHT)
+      return vertical_diff(p, pitch);
+    using Edge = PaddedBlock<pixel_t, 2, MOTIONBLOCKHEIGHT>;
+    return vertical_diff(Edge(p, pitch, 2, size).ptr(), Edge::pitch);
+  }
+
+  template<typename pixel_t>
+  uint32_t horizontal_edge(const BYTE *p, intptr_t pitch, int size) const
+  {
+    if (size == MOTIONBLOCKWIDTH)
+      return horizontal_diff(p, pitch);
+    using Edge = PaddedBlock<pixel_t, MOTIONBLOCKWIDTH, 2>;
+    return horizontal_diff(Edge(p, pitch, size, 2).ptr(), Edge::pitch);
+  }
+
+  template<typename pixel_t, int blksizeY>
+  uint32_t vertical_edge_chroma(const BYTE *u, const BYTE *v, intptr_t pitch, int size) const
+  {
+    if (size == blksizeY)
+      return vertical_diff_chroma(u, v, pitch);
+    using Edge = PaddedBlock<pixel_t, 2, blksizeY>;
+    return vertical_diff_chroma(Edge(u, pitch, 2, size).ptr(), Edge(v, pitch, 2, size).ptr(), Edge::pitch);
+  }
+
+  template<typename pixel_t, int blksizeX>
+  uint32_t horizontal_edge_chroma(const BYTE *u, const BYTE *v, intptr_t pitch, int size) const
+  {
+    if (size == blksizeX)
+      return horizontal_diff_chroma(u, v, pitch);
+    using Edge = PaddedBlock<pixel_t, blksizeX, 2>;
+    return horizontal_diff_chroma(Edge(u, pitch, size, 2).ptr(), Edge(v, pitch, size, 2).ptr(), Edge::pitch);
+  }
+
+  // The existing chroma pixels of a block. The frame size is always a multiple of the subsampling
+  template<int blksizeX>
+  int chroma_width(int x) const { return block_width(x) * blksizeX / MOTIONBLOCKWIDTH; }
+  template<int blksizeY>
+  int chroma_height(int y) const { return block_height(y) * blksizeY / MOTIONBLOCKHEIGHT; }
 
 public:
   void(Postprocessing::*postprocessing)(FrameState &state, BYTE *dp, intptr_t dpitch, BYTE *dpU, BYTE *dpV, intptr_t dpitchUV, const BYTE *sp, intptr_t spitch, const BYTE *spU, const BYTE *spV, intptr_t spitchUV) const;
@@ -1253,8 +1330,6 @@ public:
 
     state.loops = state.restored_blocks = 0;
 
-    //debug_printf("%u\n", vertical_diff(dp + 5000, dpitch)); // to see some values
-
     int to_restore;
 
     do
@@ -1265,25 +1340,24 @@ public:
       ++state.loops;
       to_restore = 0;
 
-      int i = vblocks;
-      do
+      for (int y = 0; y < vblocks; y++)
       {
-        int j = hblocks;
-        do
+        const int h = block_height(y);
+        for (int x = 0; x < hblocks; x++)
         {
           // horizontal offsets are in byte, should be corrected by  * pixelsize
           if ((cl[0] & TO_CLEAN) != 0)
           {
-            copy_luma(dp2, dpitch, sp2, spitch);
+            const int w = block_width(x);
+            if (w == MOTIONBLOCKWIDTH && h == MOTIONBLOCKHEIGHT)
+              copy_luma(dp2, dpitch, sp2, spitch);
+            else
+              copy_part(dp2, dpitch, sp2, spitch, w * pixelsize, h);
             cl[0] &= ~TO_CLEAN;
 
             if (cl[-1] == 0)
             {
-#ifdef  TEST_VERTICAL_DIFF
-              if (vertical_diff(dp2 + leftdp, dpitch) != vertical_diff_C<8>(dp2 + leftdp, dpitch))
-                debug_printf("vertical_diff incorrect\n");
-#endif
-              if (vertical_diff(dp2 + leftdp * pixelsize, dpitch) > vertical_diff(sp2 + leftsp * pixelsize, spitch) + pthreshold)
+              if (vertical_edge<pixel_t>(dp2 + leftdp * pixelsize, dpitch, h) > vertical_edge<pixel_t>(sp2 + leftsp * pixelsize, spitch, h) + pthreshold)
               {
                 ++to_restore;
                 cl[-1] = MOTION_FLAG3;
@@ -1291,7 +1365,7 @@ public:
             }
             if (cl[1] == 0)
             {
-              if (vertical_diff(dp2 + rightdp * pixelsize, dpitch) > vertical_diff(sp2 + rightsp * pixelsize, spitch) + pthreshold)
+              if (vertical_edge<pixel_t>(dp2 + rightdp * pixelsize, dpitch, h) > vertical_edge<pixel_t>(sp2 + rightsp * pixelsize, spitch, h) + pthreshold)
               {
                 ++to_restore;
                 cl[1] = MOTION_FLAG3;
@@ -1299,7 +1373,7 @@ public:
             }
             if (cl[pline] == 0)
             {
-              if (horizontal_diff(dp2 + topdp, dpitch) > horizontal_diff(sp2 + topsp, spitch) + pthreshold)
+              if (horizontal_edge<pixel_t>(dp2 + topdp, dpitch, w) > horizontal_edge<pixel_t>(sp2 + topsp, spitch, w) + pthreshold)
               {
                 ++to_restore;
                 cl[pline] = MOTION_FLAG3;
@@ -1307,7 +1381,7 @@ public:
             }
             if (cl[nline] == 0)
             {
-              if (horizontal_diff(dp2 + bottomdp, dpitch) > horizontal_diff(sp2 + bottomsp, spitch) + pthreshold)
+              if (horizontal_edge<pixel_t>(dp2 + bottomdp, dpitch, w) > horizontal_edge<pixel_t>(sp2 + bottomsp, spitch, w) + pthreshold)
               {
                 ++to_restore;
                 cl[nline] = MOTION_FLAG3;
@@ -1317,11 +1391,11 @@ public:
           ++cl;
           dp2 += rightbldp * pixelsize;
           sp2 += rightblsp * pixelsize;
-        } while (--j);
+        }
         cl++;
         dp2 += dinc;
         sp2 += sinc;
-      } while (--i);
+      }
       state.restored_blocks += to_restore;
     } while (to_restore != 0);
   }
@@ -1367,23 +1441,32 @@ public:
 
       for (int y = 0; y < vblocks; y++)
       {
+        const int h = block_height(y);
+        const int hUV = chroma_height<blksizeYchroma>(y);
         for (int x = 0; x < hblocks; x++)
         {
           if ((cl[0] & TO_CLEAN) != 0)
           {
-            copy_luma(dp2, dpitch, sp2, spitch);
-            copy_chroma(dpU2, dpV2, dpitchUV, spU2, spV2, spitchUV);
+            const int w = block_width(x);
+            const int wUV = chroma_width<blksizeXchroma>(x);
+            if (w == MOTIONBLOCKWIDTH && h == MOTIONBLOCKHEIGHT)
+            {
+              copy_luma(dp2, dpitch, sp2, spitch);
+              copy_chroma(dpU2, dpV2, dpitchUV, spU2, spV2, spitchUV);
+            }
+            else
+            {
+              copy_part(dp2, dpitch, sp2, spitch, w * pixelsize, h);
+              copy_part(dpU2, dpitchUV, spU2, spitchUV, wUV * pixelsize, hUV);
+              copy_part(dpV2, dpitchUV, spV2, spitchUV, wUV * pixelsize, hUV);
+            }
             cl[0] &= ~TO_CLEAN;
 
             // horizontal offsets are in byte, should be corrected by  * pixelsize
             if (cl[-1] == 0)
             {
-#ifdef  TEST_VERTICAL_DIFF_CHROMA
-              if (vertical_diff_chroma(dpU2 + Cleftdp * pixelsize, dpV2 + Cleftdp * pixelsize, dpitchUV) != vertical_diff_chroma_c(dpU2 + Cleftdp * pixelsize, dpV2 + Cleftdp * pixelsize, dpitchUV))
-                debug_printf("vertical_diff_chroma incorrect\n");
-#endif
-              if ((vertical_diff(dp2 + leftdp * pixelsize, dpitch) > vertical_diff(sp2 + leftsp * pixelsize, spitch) + pthreshold)
-                || (vertical_diff_chroma(dpU2 + Cleftdp * pixelsize, dpV2 + Cleftdp * pixelsize, dpitchUV) > vertical_diff_chroma(spU2 + Cleftsp * pixelsize, spV2 + Cleftsp * pixelsize, spitchUV) + cthreshold_v))
+              if ((vertical_edge<pixel_t>(dp2 + leftdp * pixelsize, dpitch, h) > vertical_edge<pixel_t>(sp2 + leftsp * pixelsize, spitch, h) + pthreshold)
+                || (vertical_edge_chroma<pixel_t, blksizeYchroma>(dpU2 + Cleftdp * pixelsize, dpV2 + Cleftdp * pixelsize, dpitchUV, hUV) > vertical_edge_chroma<pixel_t, blksizeYchroma>(spU2 + Cleftsp * pixelsize, spV2 + Cleftsp * pixelsize, spitchUV, hUV) + cthreshold_v))
               {
                 ++to_restore;
                 cl[-1] = MOTION_FLAG3;
@@ -1391,8 +1474,8 @@ public:
             }
             if (cl[1] == 0)
             {
-              if ((vertical_diff(dp2 + rightdp * pixelsize, dpitch) > vertical_diff(sp2 + rightsp * pixelsize, spitch) + pthreshold)
-                || (vertical_diff_chroma(dpU2 + Crightdp * pixelsize, dpV2 + Crightdp * pixelsize, dpitchUV) > vertical_diff_chroma(spU2 + Crightsp * pixelsize, spV2 + Crightsp * pixelsize, spitchUV) + cthreshold_v))
+              if ((vertical_edge<pixel_t>(dp2 + rightdp * pixelsize, dpitch, h) > vertical_edge<pixel_t>(sp2 + rightsp * pixelsize, spitch, h) + pthreshold)
+                || (vertical_edge_chroma<pixel_t, blksizeYchroma>(dpU2 + Crightdp * pixelsize, dpV2 + Crightdp * pixelsize, dpitchUV, hUV) > vertical_edge_chroma<pixel_t, blksizeYchroma>(spU2 + Crightsp * pixelsize, spV2 + Crightsp * pixelsize, spitchUV, hUV) + cthreshold_v))
               {
                 ++to_restore;
                 cl[1] = MOTION_FLAG3;
@@ -1400,8 +1483,8 @@ public:
             }
             if (cl[pline] == 0)
             {
-              if ((horizontal_diff(dp2 + topdp, dpitch) > horizontal_diff(sp2 + topsp, spitch) + pthreshold)
-                || (horizontal_diff_chroma(dpU2 + Ctopdp, dpV2 + Ctopdp, dpitchUV) > horizontal_diff_chroma(spU2 + Ctopsp, spV2 + Ctopsp, spitchUV) + cthreshold_h))
+              if ((horizontal_edge<pixel_t>(dp2 + topdp, dpitch, w) > horizontal_edge<pixel_t>(sp2 + topsp, spitch, w) + pthreshold)
+                || (horizontal_edge_chroma<pixel_t, blksizeXchroma>(dpU2 + Ctopdp, dpV2 + Ctopdp, dpitchUV, wUV) > horizontal_edge_chroma<pixel_t, blksizeXchroma>(spU2 + Ctopsp, spV2 + Ctopsp, spitchUV, wUV) + cthreshold_h))
               {
                 ++to_restore;
                 cl[pline] = MOTION_FLAG3;
@@ -1409,8 +1492,8 @@ public:
             }
             if (cl[nline] == 0)
             {
-              if ((horizontal_diff(dp2 + bottomdp, dpitch) > horizontal_diff(sp2 + bottomsp, spitch) + pthreshold)
-                || (horizontal_diff_chroma(dpU2 + Cbottomdp, dpV2 + Cbottomdp, dpitchUV) > horizontal_diff_chroma(spU2 + Cbottomsp, spV2 + Cbottomsp, spitchUV) + cthreshold_h))
+              if ((horizontal_edge<pixel_t>(dp2 + bottomdp, dpitch, w) > horizontal_edge<pixel_t>(sp2 + bottomsp, spitch, w) + pthreshold)
+                || (horizontal_edge_chroma<pixel_t, blksizeXchroma>(dpU2 + Cbottomdp, dpV2 + Cbottomdp, dpitchUV, wUV) > horizontal_edge_chroma<pixel_t, blksizeXchroma>(spU2 + Cbottomsp, spV2 + Cbottomsp, spitchUV, wUV) + cthreshold_h))
               {
                 ++to_restore;
                 cl[nline] = MOTION_FLAG3;
@@ -1442,62 +1525,37 @@ public:
   {
     intptr_t inc = blksizeYchroma * pitchUV - linewidthUV * sizeof(pixel_t);
 
-    unsigned char *properties = state.blockproperties;
+    const unsigned char *properties = state.blockproperties;
 
-    int j = vblocks;
-    do
+    for (int y = 0; y < vblocks; y++)
     {
-      int i = hblocks;
-      do
+      const int h = chroma_height<blksizeYchroma>(y);
+      for (int x = 0; x < hblocks; x++)
       {
         if (properties[0])
         {
-          if constexpr (sizeof(pixel_t) == 1) {
-            uint32_t u_color = u_ncolor;
-            uint32_t v_color = v_ncolor;
-            if ((properties[0] & MOTION_FLAG) != 0)
-            {
-              u_color = u_mcolor; v_color = v_mcolor;
-            }
-            if ((properties[0] & MOTION_FLAGP) != 0)
-            {
-              u_color = u_pcolor; v_color = v_pcolor;
-            }
-            colorise<blksizeYchroma>(u, v, pitchUV, u_color, v_color);
-            if (blksizeXchroma == 8)
-              colorise<blksizeYchroma>(u + 4, v + 4, pitchUV, u_color, v_color);
+          int u_color = U_N;
+          int v_color = V_N;
+          if ((properties[0] & MOTION_FLAG) != 0)
+          {
+            u_color = U_M; v_color = V_M;
           }
-          else {
-            uint32_t u_color = U_N << (bits_per_pixel - 8);
-            uint32_t v_color = V_N << (bits_per_pixel - 8);
-            if ((properties[0] & MOTION_FLAG) != 0)
-            {
-              u_color = U_M << (bits_per_pixel - 8);
-              v_color = V_M << (bits_per_pixel - 8);
-            }
-            if ((properties[0] & MOTION_FLAGP) != 0)
-            {
-              u_color = U_P << (bits_per_pixel - 8);
-              v_color = V_P << (bits_per_pixel - 8);
-            }
-            u_color = u_color + (u_color << 16); // 2 pixels
-            v_color = v_color + (v_color << 16);
-            colorise<blksizeYchroma>(u, v, pitchUV, u_color, v_color);
-            colorise<blksizeYchroma>(u + 2 * sizeof(pixel_t), v + 2 * sizeof(pixel_t), pitchUV, u_color, v_color);
-            if (blksizeXchroma == 8) {
-              colorise<blksizeYchroma>(u + 4 * sizeof(pixel_t), v + 4 * sizeof(pixel_t), pitchUV, u_color, v_color);
-              colorise<blksizeYchroma>(u + 6 * sizeof(pixel_t), v + 6 * sizeof(pixel_t), pitchUV, u_color, v_color);
-            }
+          if ((properties[0] & MOTION_FLAGP) != 0)
+          {
+            u_color = U_P; v_color = V_P;
           }
+          const int w = chroma_width<blksizeXchroma>(x);
+          colorise<pixel_t>(u, pitchUV, w, h, u_color << (bits_per_pixel - 8));
+          colorise<pixel_t>(v, pitchUV, w, h, v_color << (bits_per_pixel - 8));
         }
         u += blksizeXchroma * sizeof(pixel_t);
         v += blksizeXchroma * sizeof(pixel_t);
         ++properties;
-      } while (--i);
+      }
       u += inc;
       v += inc;
       ++properties;
-    } while (--j);
+    }
   }
 
   Postprocessing(int width, int height, int dist, int tolerance, int dmode, uint32_t threshold, int _noise, int _noisy, int _pthreshold, int _cthreshold, 
