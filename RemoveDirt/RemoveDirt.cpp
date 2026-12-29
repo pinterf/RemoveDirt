@@ -2136,7 +2136,7 @@ PVideoFrame SCSelect::GetFrame(int n, IScriptEnvironment* env)
     debugmsg = "[%u] SCSelect: scene begin\n";
     selected = scene_begin;
   }
-  else if (n >= numFrames)
+  else if (n >= numFrames - 1) // the last frame has no next one
   {
   set_end:
     debugmsg = "[%u] SCSelect: scene end\n";
@@ -2165,7 +2165,7 @@ PVideoFrame SCSelect::GetFrame(int n, IScriptEnvironment* env)
     }
     int64_t olddiff = lastdiff;
     {
-      PVideoFrame nf = child->GetFrame(n + 1, env); // in VapourSynth part reading beyond numFrames is guarded
+      PVideoFrame nf = child->GetFrame(n + 1, env);
       if (isRGB) {
         // RGB: sum all planes
         const int planes[4] = { PLANAR_R, PLANAR_G, PLANAR_B, PLANAR_A };
@@ -2517,7 +2517,7 @@ static const VSFrame* VS_CC sCSelectGetFrame(int n, int activationReason, void* 
     if (n == 0) {
       vsapi->requestFrameFilter(n, d->scene_begin, frameCtx);
     }
-    else if (n >= d->numFrames) {
+    else if (n >= d->numFrames - 1) { // the last frame has no next one
       vsapi->requestFrameFilter(n, d->scene_end, frameCtx);
     }
     else {
@@ -2527,8 +2527,7 @@ static const VSFrame* VS_CC sCSelectGetFrame(int n, int activationReason, void* 
       // has modified lnr since our arInitial
       //if (d->lnr != n - 1) // no!
       vsapi->requestFrameFilter(n - 1, d->node, frameCtx);
-      if (n + 1 < d->numFrames)
-        vsapi->requestFrameFilter(n + 1, d->node, frameCtx);
+      vsapi->requestFrameFilter(n + 1, d->node, frameCtx);
       vsapi->requestFrameFilter(n, d->scene_begin, frameCtx);
       vsapi->requestFrameFilter(n, d->scene_end, frameCtx);
       vsapi->requestFrameFilter(n, d->global_motion, frameCtx);
@@ -2544,7 +2543,7 @@ static const VSFrame* VS_CC sCSelectGetFrame(int n, int activationReason, void* 
       debugmsg = "[%u] SCSelect: scene begin\n";
       selected = d->scene_begin;
     }
-    else if (n >= d->numFrames)
+    else if (n >= d->numFrames - 1)
     {
     set_end:
       debugmsg = "[%u] SCSelect: scene end\n";
@@ -2583,7 +2582,7 @@ static const VSFrame* VS_CC sCSelectGetFrame(int n, int activationReason, void* 
       }
       int64_t olddiff = d->lastdiff;
       {
-        const VSFrame* nf = vsapi->getFrameFilter(n + 1 < d->numFrames ? n + 1 : n, d->node, frameCtx); // PVideoFrame nf = child->GetFrame(n + 1, env);
+        const VSFrame* nf = vsapi->getFrameFilter(n + 1, d->node, frameCtx); // PVideoFrame nf = child->GetFrame(n + 1, env);
         
         if (d->isRGB) {
           // RGB: sum all planes
