@@ -5,10 +5,10 @@
 			name="Keywords">
 	</head>
 	<body text="#000000" bgColor="#ccffcc">
-		<h1><FONT size="7">RemoveDirt 1.1 (20250108)</FONT></h1>
+		<h1><FONT size="7">RemoveDirt 1.2 (20261229)</FONT></h1>
 		<h3>An Avisynth/VapourSynth filter for&nbsp;removing dirt from film clips</h3>
 		<p><b>By Rainer Wittmann&nbsp;<A href="mailto:gorw@gmx.de">gorw@gmx.de</A></b></p>
-        <p><b>Updated in 2019-2025 by Ferenc Pintér, project page: <A href="https://github.com/pinterf/RemoveDirt"> https://github.com/pinterf/RemoveDirt </A>
+        <p><b>Updated in 2019-2026 by Ferenc Pintér, project page: <A href="https://github.com/pinterf/RemoveDirt"> https://github.com/pinterf/RemoveDirt </A>
 		</p>
 		<p><b>The binary and the source code are subject to the <A href="http://www.gnu.org/copyleft/gpl.html" target="_blank">
 					GNU General Public License</A>.</b></p>
@@ -50,18 +50,24 @@
            <br />
            YUY2 support was removed (not even by using the "planar" hack)<br />
         </P>
+		<P>Version 1.2 (2026) fixes a lot of bugs, the output can be different from the older versions. The most important one: if the width was
+           not a multiple of 8, then the blocks were shifted and a part of the picture was not restored. In VapourSynth the output was random with more than
+           one thread. See the change log in CHANGELOG.md.<br />
+           Version 1.2 was made with heavy AI assistance (Claude Opus 5.6, Anthropic): bug hunt, rewrite of the core, SIMD and NEON code, builds,
+           tests and documentation. Directed and reviewed by pinterf.
+        </P>
 		<H2><FONT size="6">Installation</FONT></H2>
-		<P>The github release package of RemoveDirt contains Windows x86 and x64 versions of RemoveDirt.dll.
-           <br />Requires SSE2. Copy it to Avisynth's plugin directory 
-           (for 32 and 64 bits separately). 
-           <br />For VapourSynth use vsrepo or copy the DLL directly</P>
+		<P>The github release package of RemoveDirt contains Windows x86, x64 and ARM64, Linux and macOS versions.
+           The same file is for Avisynth and VapourSynth. x86 and x64 require SSE2; AVX2 is used if the processor has it.
+           <br />Avisynth+: copy it to the plugin directory (for 32 and 64 bits separately).
+           <br />Classic Avisynth 2.6: from version 1.2 on it must be loaded with LoadCPlugin("RemoveDirt.dll"), LoadPlugin does not work.
+           <br />VapourSynth R74 or newer: install the Python wheel of the github release with pip. Older versions: copy the file to the plugin directory, or use LoadPlugin.</P>
 		<H2><FONT size="6">Usage</FONT></H2>
 		<center>RestoreMotionBlocks(filtered, restore, neighbour, neighbour2, alternative, 
 			gmthreshold, mthreshold, pthreshold, cthreshold, noise, noisy, dist, tolerance, 
-			dmode, grey, show, debug)</center>
+			dmode, grey, show, debug, planar)</center>
 		<p>The first&nbsp;five variables are clip variables. All clips must be of the same 
-			type (same width, height and color space). The number of frames is the minimum 
-			of the length of all these five clips. The first two variables are mandatory. 
+			type (same width, height and color space). The number of frames is the minimum of the length of all the given clips. The first two variables are mandatory.
 			"filtered" is usually an aggressively filtered clip, from which motion 
 			artifacts have to removed. If RestoreMotionBlocks identifies an 8x8 block as a 
 			motion block, it copies this block from the clip "restore" to the clip 
@@ -69,32 +75,32 @@
 			motion blocks RestoreMotionBlocks uses the clip "neighbour". The default value 
 			for neighbour is the "restore" clip. However, in the RemoveDirt script 
 			"neighbour" is different from "restore". The "neighbour2" is for using 
-			RemoveDirt in combination with motion compensation filters like MVtools (see 
-			MCRemoveDirt below). Finally, if the number of motion blocks exceeds the 
-			percentage specified in the "gmthreshold" variable, then RestoreMotionBlocks 
+			RemoveDirt in combination with motion compensation filters like MVtools: if both "neighbour" and "neighbour2" are given,
+			then the frame n of these two clips is compared, instead of the frames n-1 and n+1 of "neighbour". "neighbour2" without "neighbour" is not used. Finally, if the number of all restored blocks exceeds the percentage specified in the "gmthreshold" variable, then RestoreMotionBlocks
 			simply takes the frame from the clip "alternative". In this way, scene switches 
 			or global motion can be handled specifically. The clip "restore" is the default 
-			value&nbsp; for "alternative". The default value for gmthreshold is 80, i.e. if 
-			80% of the blocks are motion blocks, then the frame is taken from 
-			"alternative".<br />
+			value&nbsp; for "alternative". The name gmthreshold stands for
+			"global motion threshold": it is for the whole frame, in percent. The default value for gmthreshold is 80, i.e. if
+			more than 80% of the blocks are motion blocks, then the frame is taken from
+			"alternative". The first and the last frame are taken from there, too, because they have only one neighbour (except if "neighbour2" is used).<br />
             <br />
-            "mthreshold" is similar&nbsp;as in the old RemoveDirt. However, 
+            "mthreshold" stands for "motion threshold": it decides about a single 8x8 block, whether it is in motion, while gmthreshold
+            decides about the whole frame. "mthreshold" is similar&nbsp;as in the old RemoveDirt. However,
 			because we now use the ordinary SAD for block comparison, the values should be 
 			somewhat higher, especially if the value of noise is low. The default value for 
 			"mthreshold" is 160.<br />
-            mthrehold is compared to (restored_blocks + distblocks + motionblocks)
-            <br /><br />
+            <br />
             With the variable "noise" one can specify a noise level, 
 			which should be ignored by the motion detection. The default value of "noise" 
 			is 0.
             <br /><br />
-            The variable "noisy" is used to specifiy the number of noisy 
-			pixels&nbsp;of an 8x8 block, which must be exceeded for a motion block. 
+            The variable "noisy" is used to specify the number of noisy
+			pixels&nbsp;of an 8x8 block, which must be reached for a motion block. Noisy are the pixels where the difference is larger than "noise".
+			The default value is -1: not used.
             <br /><br />
             If noisy &gt;= 0 and noise &gt; 0, then the value of "mthreshold" is ignored.
             <br /><br />
-            Parameters "pthreshold" and "cthreshold" are thresholds for luma and chroma, respectively.
-            For 10-16 bits (where actual pixel values and thus SAD values are larger) the 
+            Parameters "pthreshold" and "cthreshold" are thresholds for luma and chroma (U and V together), respectively. For 10-16 bits (where actual pixel values and thus SAD values are larger) the
             parameter is automatically normalized internally. You can keep it the same across 
             different formats for the same effect.<br />            
             For postprocessing the default value for pthreshold is 10 and cthreshold inherits 
@@ -103,7 +109,10 @@
 			old RemoveDirt plugin if dmode=0, the default. The default value for dist 
 			is&nbsp;1 and the default value for tolerance is 12. If grey=true (false is the 
 			default value), then the chroma is ignored by RestoreMotionBlocks. The boolean 
-			variables "show" and "debug" are used for debugging (see section Debugging).
+			variables "show" and "debug" are used for debugging (see section Debugging). "planar" has no function, it is kept for compatibility (Avisynth only).
+            <br /><br />
+            Any width and height can be used. If they are not a multiple of 8, then the last blocks at the right and at the bottom are not
+            complete: they are processed as if the last column or row of pixels were repeated (from version 1.2 on; before they were not processed).
 		</p>
 		<H2><FONT size="6">How RestoreMotionBlocks works</FONT></H2>
 		<P>To use the above variables properly, one has to understand how 
@@ -118,28 +127,24 @@
 			in&nbsp; neighbour(n-1) and neighbour(n+1) is computed. If it is &gt;= 
 			mthreshold, the block is identified as a motion block of frame n. This is the 
 			fastest method and a similar method was used in the old RemoveDirt. Its key 
-			disadvantage is that it may easily misled by noise. If noise &gt;=0, then 
-			instead of SUM(|y-x|) RestoreMotionBlocks calculates SUM(| |y-x|-noise |). In 
+			disadvantage is that it may easily misled by noise. If noise &gt; 0, then
+			instead of SUM(|y-x|) RestoreMotionBlocks calculates SUM(max(|y-x|-noise, 0)). In
 			particular, differences with absolute value &lt;= noise are ignored. If it is 
 			&gt;= mthreshold, then this block is identified&nbsp;as a motion block. We call 
 			this the noise adjusted SAD. From the way how the noise adjusted SAD is 
 			calculated, it is clear, that "mthreshold" should be decreased if&nbsp; "noise" 
-			is increased. &nbsp;If noise &gt;= 0 and noisy &gt;= 0, then 
-			RestoreMotionblocks counts the number of pixels of a block, for which the 
-			absolute difference between neighbour(n-1) and neighbour(n+1) is &gt;= noise. 
+			is increased. &nbsp;If noise &gt; 0 and noisy &gt;= 0, then RestoreMotionblocks counts the number of pixels of a block, for which the
+			absolute difference between neighbour(n-1) and neighbour(n+1) is &gt; noise.
 			If this number&nbsp;is &gt;= &nbsp;value of "noisy", then the block is 
 			identified as a motion block. We call this the NPC (= noisy pixel counting) 
 			method. The value of mthreshold is ignored, if NPC is selected. Note that a 
 			block has 64 pixels. Thus, if noisy &gt; 64, then there can't be any motion 
-			blocks. In my view NPC is clearly the best method. It has likely about half the 
-			speed of SAD and about the same speed as NSAD.&nbsp; Noise=-1 and noisy=-1 are 
-			the default values. Thus SAD is the default method for the first phase. I ran 
+			blocks. In my view NPC is clearly the best method.&nbsp; Noise=0 and noisy=-1 are the default values. Thus SAD is the default method for the first phase. I ran
 			most of my RemoveDirt tests with noise=8 or 10&nbsp;and noisy= 12.&nbsp;In the 
 			sequel the motion blocks found in the first phase are called phase 1 motion 
 			blocks. 
             <br /><br />In the second phase, for&nbsp;each block all the motion blocks 
-			found in the first phase which have a distance &lt;= dist are counted. If the 
-			result&nbsp;is &gt;= (tolerance /100) * (the number of all first phase blocks 
+			found in the first phase which have a distance &lt;= dist are counted. If the result&nbsp;is &gt; (tolerance /100) * (the number of all first phase blocks
 			with distance &lt;= dist) , then this block is&nbsp;called a <EM>motion neighbour</EM>
 			&nbsp;block. For instance, if dist = 1 and tolerance= 12 (the default values), 
 			then there are 9 blocks with a distance &lt;= 1. Since 1 &lt; (12/100)*9 &lt; 
@@ -150,9 +155,8 @@
 			quite the opposite happens: a&nbsp;phase 1 motion block only becomes a phase 2 
 			motion block, if it is&nbsp;also a motion neighbour block.&nbsp;In particular, 
 			there are less&nbsp;phase 2 motion blocks&nbsp;than phase1 motion blocks. For 
-			instance, if dist=1, tolerance= 2, dmode= 2, then a single phase 1 motion block 
-			is dicarded if there exists no further phase 1 motion block with a distance 
-			less than 1.&nbsp;Dmode=1 is just in the middle between dmode=0 and dmode= 2: 
+			instance, if dist=1, tolerance= 12, dmode= 2, then a single phase 1 motion block
+			is discarded if there exists no further phase 1 motion block with a distance of 1.&nbsp;Dmode=1 is just in the middle between dmode=0 and dmode= 2:
 			the motion neighbour blocks&nbsp;become the phase 2 motion blocks. Thus, if 
 			dmode=1, the phase 1 motion blocks are only relevant for detecting motion 
 			neighbour blocks. After this task is completed the phase 1 information is 
@@ -202,7 +206,7 @@
 			blocks in the first phase are colored red, those found in the second phase are 
 			colored green and finally the motion blocks marked by postprocessing are 
 			colored blue. In this way, one can easily check whether the above variables 
-			were selected appropriately. if debug=true, then RestoreMotionBlocks 
+			were selected appropriately. It needs a clip with chroma, it does nothing on Y clips. If debug=true, then RestoreMotionBlocks
 			sends&nbsp;&nbsp;output of the following kind to the <A href="http://www.sysinternals.com/ntw2k/freeware/debugview.shtml" target="_blank">
 				debugview</A> &nbsp;utility:</P>
 		<TABLE id="Table10" bgColor="#ffcccc" border="1">
@@ -234,17 +238,17 @@
 			difference between phase 2 and phase 1 motion blocks (always &gt;=0 if dmode=0, 
 			always &lt;= 0 if dmode= 2)&nbsp;and the third is the difference between phase 
 			3 and phase 2 motion blocks (always &gt;= 0). Finally the number after "loops 
-			=" is the number of postprocessing loops used for this frame. Debug=true can be 
+			=" is the number of postprocessing loops used for this frame. On Linux and macOS the output goes to stderr. Debug=true can be
 			used&nbsp;to monitor RestoreMotionBlocks in&nbsp;an encoding process. Of 
 			course, show=true can only be used before an encoding process to find the right 
 			values for the various variables.
 		</P>
-		<P>RestoreMotionBlocks registers itself as MT_MULTI_INSTANCE for Avisynth+ Multithreading mode.
+		<P>RestoreMotionBlocks registers itself as MT_NICE_FILTER for Avisynth+ Multithreading mode.
 		</P>
         
 		<H2><FONT size="6">SCSelect</FONT></H2>
 		<P>SCSelect is a special filter, which distinguishes between scene begins, scene 
-			ends and global motion. The output of SCClense is used&nbsp;as 
+			ends and global motion. The output of SCSelect is used&nbsp;as
 			an&nbsp;"alternative" clip for RestoreMotionBlocks. It can hardly used for 
 			other purposes, because it can only make proper decisions if there are a lot of 
 			motion blocks. Only if the percentage of motion blocks is &gt; gmthreshold, 
@@ -254,8 +258,8 @@
 			large). SCSelect yields nonsense results if there are only few motion blocks. 
 			SCSelect is used as follows:</P>
 		<center>SCSelect(clip input, clip scene_begin, clip scene_end, clip global_motion, 
-			float dfactor, bool debug, bool planar)</center>
-		<p>The first four clip variables are mandatory and have no name. All four clips 
+			float dfactor, bool debug, bool planar, int cache, int gcache)</center>
+		<p>The first four clip variables are mandatory. They have no name in Avisynth, in VapourSynth they are clip, sbegin, send and gmotion. All four clips
 			must have the same color space, width and height. The first clip is the clip, 
 			on which SCSelect bases its decision. Usually it should be the same clip, which 
 			was specified with the "neighbour" variable in RestoreMotionBlocks. If SCSelect 
@@ -268,7 +272,8 @@
 			The higher dfactor the less scene begins and scene ends and the more global 
 			motion frames are detected. Dfactor=4.0 is the default value. SCSelect works 
 			with 8-32 bit greyscale, 4:2:0, 4:2:2 and 4:4:4 YUV colorspaces, planar RGB.
-      "planar" (YUY2) is not supported from v1.0. 
+      From YUV clips only the luma is compared, from RGB clips all three planes. The first frame is always a scene begin, the last one a scene end.
+      "planar" (YUY2) is not supported from v1.0. "cache" and "gcache" are hints for the cache of classic Avisynth 2.6. These three do not exist in VapourSynth.
       <br />If debug=true, then SCSelect sends output of the following type to 
 			the <A href="http://www.sysinternals.com/ntw2k/freeware/debugview.shtml" target="_blank">
 				debugview</A> &nbsp;utility:
@@ -323,7 +328,7 @@
 			global motion. Then a sharp scene switch can only be detected reliably with a 
 			good motion analysis, which would result in an extreme slow down of the filter.
 		</P>
-		<P>SCSelect registers itself as MT_SERIALIZED for Avisynth+ Multithreading mode.
+		<P>SCSelect registers itself as MT_NICE_FILTER for Avisynth+ Multithreading mode (MT_SERIALIZED before version 1.2).
 		</P>
 		<H2>&nbsp;<FONT size="6">RemoveDirt</FONT>&nbsp;</H2>
 		<P>RemoveDirt has now become an AVS script function, which involves 
@@ -364,7 +369,32 @@
 			denoiser RemoveGrain(mode=17) to remove these dirt or grain rests.
 		</P>
     <br />
-<P>RemoveDirt variants for VaporSynth flavor<br /><br />
+<P>RemoveDirt with motion compensation, for 8 mm film. It comes from the film restoration scripts of videoFred and John Meyer. "limit" is the strength, 20 to 60.
+It needs RgTools and MVTools2:</P>
+<TABLE id="Table3" bgColor="#99ffff" border="1">
+			<TR>
+				<TD><PRE>function RemoveDirtMC(clip input, int "limit", bool "_grey")
+{
+  _grey = default(_grey, false)
+  limit = default(limit, 40)
+  superfilt = MSuper(RemoveGrain(input, 2), hpad=32, vpad=32, pel=2)
+  super = MSuper(input, hpad=32, vpad=32, pel=2)
+  bvec = MAnalyse(superfilt, isb=true, blksize=16, overlap=2, delta=1, truemotion=true)
+  fvec = MAnalyse(superfilt, isb=false, blksize=16, overlap=2, delta=1, truemotion=true)
+  bvec = MRecalculate(super, bvec, blksize=8, overlap=0, thSAD=100)
+  fvec = MRecalculate(super, fvec, blksize=8, overlap=0, thSAD=100)
+  Interleave(MFlow(input, super, bvec), input, MFlow(input, super, fvec))
+  RestoreMotionBlocks(Clense(grey=_grey), last, alternative=RemoveGrain(2), pthreshold=6, cthreshold=8, gmthreshold=40, dist=3,
+    \ dmode=2, noise=limit, noisy=4, grey=_grey)
+  return SelectEvery(3, 1)
+}</PRE>
+				</TD>
+			</TR>
+		</TABLE>
+<P>The motion compensated neighbours are put before and after each frame, so the dirt is compared to the same place of the film. Only the middle one of the
+three frames is kept.</P>
+    <br />
+<P>RemoveDirt variants for VapourSynth<br /><br />
 During the tests I (FP) used the following script:</P>
 <TABLE id="Table1" bgColor="#99ffff" border="1">
 			<TR>
