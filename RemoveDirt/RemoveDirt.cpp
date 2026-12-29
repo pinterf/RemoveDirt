@@ -1258,10 +1258,10 @@ class   Postprocessing
   void (*copy_chroma)(BYTE *destu, BYTE *destv, intptr_t dpitch, const BYTE *srcu, const BYTE *srcv, intptr_t spitch);
   uint32_t (*vertical_diff_chroma_C)(const BYTE *u, const BYTE *v, intptr_t pitch);
 
-  // Differences along an edge. If the block is incomplete, only the first "size" lines (or columns) of the edge exist
+  // Differences along an edge: int, because the thresholds can be negative. If the block is incomplete, only the first "size" lines (or columns) of the edge exist
 
   template<typename pixel_t>
-  uint32_t vertical_edge(const BYTE *p, intptr_t pitch, int size) const
+  int vertical_edge(const BYTE *p, intptr_t pitch, int size) const
   {
     if (size == MOTIONBLOCKHEIGHT)
       return vertical_diff(p, pitch);
@@ -1270,7 +1270,7 @@ class   Postprocessing
   }
 
   template<typename pixel_t>
-  uint32_t horizontal_edge(const BYTE *p, intptr_t pitch, int size) const
+  int horizontal_edge(const BYTE *p, intptr_t pitch, int size) const
   {
     if (size == MOTIONBLOCKWIDTH)
       return horizontal_diff(p, pitch);
@@ -1279,7 +1279,7 @@ class   Postprocessing
   }
 
   template<typename pixel_t, int blksizeY>
-  uint32_t vertical_edge_chroma(const BYTE *u, const BYTE *v, intptr_t pitch, int size) const
+  int vertical_edge_chroma(const BYTE *u, const BYTE *v, intptr_t pitch, int size) const
   {
     if (size == blksizeY)
       return vertical_diff_chroma(u, v, pitch);
@@ -1288,7 +1288,7 @@ class   Postprocessing
   }
 
   template<typename pixel_t, int blksizeX>
-  uint32_t horizontal_edge_chroma(const BYTE *u, const BYTE *v, intptr_t pitch, int size) const
+  int horizontal_edge_chroma(const BYTE *u, const BYTE *v, intptr_t pitch, int size) const
   {
     if (size == blksizeX)
       return horizontal_diff_chroma(u, v, pitch);
@@ -1558,18 +1558,32 @@ public:
     }
   }
 
-  Postprocessing(int width, int height, int dist, int tolerance, int dmode, uint32_t threshold, int _noise, int _noisy, int _pthreshold, int _cthreshold, 
+  // The parameters are for 8 bit pixels. MAX_PARAMETER is above any difference, and does not overflow when it is scaled
+  static constexpr int MAX_PARAMETER = 1 << 20;
+
+  static uint32_t scale_mthreshold(int threshold, int bits_per_pixel)
+  {
+    // negative: no motion blocks at all
+    return threshold < 0 ? UINT32_MAX : static_cast<uint32_t>(std::min(threshold, MAX_PARAMETER)) << (bits_per_pixel - 8);
+  }
+
+  static int scale_edge_threshold(int threshold, int bits_per_pixel)
+  {
+    return std::clamp(threshold, -MAX_PARAMETER, MAX_PARAMETER) * (1 << (bits_per_pixel - 8));
+  }
+
+  Postprocessing(int width, int height, int dist, int tolerance, int dmode, int threshold, int _noise, int _noisy, int _pthreshold, int _cthreshold,
     int _xRatioUV, int _yRatioUV, int _bits_per_pixel, bool useSSE2, bool useSSE41)
     : MotionDetectionDist(width, height, dist, tolerance, dmode, 
-      threshold << (_bits_per_pixel - 8), 
-      _noise << (_bits_per_pixel - 8), 
+      scale_mthreshold(threshold, _bits_per_pixel),
+      std::clamp(_noise, 0, 255) << (_bits_per_pixel - 8),
       _noisy, // counter, do not scale
       _bits_per_pixel,
       useSSE2)
     , 
-    pthreshold(_pthreshold << (_bits_per_pixel - 8)), 
-    cthreshold_h((_cthreshold << (_bits_per_pixel - 8)) * 2 / _xRatioUV),
-    cthreshold_v((_cthreshold << (_bits_per_pixel - 8)) * 2 / _yRatioUV)
+    pthreshold(scale_edge_threshold(_pthreshold, _bits_per_pixel)),
+    cthreshold_h(scale_edge_threshold(_cthreshold, _bits_per_pixel) * 2 / _xRatioUV),
+    cthreshold_v(scale_edge_threshold(_cthreshold, _bits_per_pixel) * 2 / _yRatioUV)
   {
 
     if (_bits_per_pixel == 8) {
@@ -1737,7 +1751,7 @@ public:
   bool uses_chroma() const { return !grey || show; }
   int   ProcessFrame(const processFrameParams& frameParams, int frame) const; // can be called from any thread
 
-  RemoveDirt(int _width, int _height, int dist, int tolerance, int dmode, uint32_t threshold, int noise, int noisy, int pthreshold, int cthreshold, bool _grey, bool _show, bool debug, 
+  RemoveDirt(int _width, int _height, int dist, int tolerance, int dmode, int threshold, int noise, int noisy, int pthreshold, int cthreshold, bool _grey, bool _show, bool debug, 
     int _xRatioUV, int _yRatioUV, int _bits_per_pixel, bool useSSE2, bool useSSE41)
     : Postprocessing(_width, _height, dist, tolerance, dmode, threshold, noise, noisy, pthreshold, cthreshold, _xRatioUV, _yRatioUV, _bits_per_pixel, useSSE2, useSSE41)
     , show(_show), grey(_grey)
@@ -1777,10 +1791,16 @@ struct RestoreMotionBlocksShared {
   std::unique_ptr<const RemoveDirt> rd;
 };
 
+// gmthreshold percent of the blocks. Over 100: never exceeded
+static int global_threshold(int gmthreshold, const RemoveDirt &rd)
+{
+  return static_cast<int>(static_cast<int64_t>(std::min(gmthreshold, 101)) * rd.hblocks * rd.vblocks / 100);
+}
+
 // Avisynth only
 class RestoreMotionBlocks : public GenericVideoFilter, private RestoreMotionBlocksShared
 {
-  friend AVSValue InitRemoveDirt(class RestoreMotionBlocks *filter, AVSValue args, IScriptEnvironment* env);
+  friend void InitRemoveDirt(class RestoreMotionBlocks *filter, AVSValue args, IScriptEnvironment* env);
 protected:
 
   PClip restore;
@@ -1838,8 +1858,7 @@ PVideoFrame RestoreMotionBlocks::GetFrame(int n, IScriptEnvironment* env)
 RestoreMotionBlocks::RestoreMotionBlocks(PClip filtered, PClip _restore, PClip neighbour, PClip neighbour2, PClip _alternative, IScriptEnvironment* env)
   : GenericVideoFilter(filtered), restore(_restore), after(neighbour), before(neighbour2), alternative(_alternative)
 {
-  // sets frame number limits and replaces undefined (null) PClips with defaults from before/after
-  lastframe = vi.num_frames - 1;
+  // replaces undefined (null) PClips with defaults from before/after
   before_offset = after_offset = 0;
   if (after == NULL)
   {
@@ -1860,13 +1879,15 @@ RestoreMotionBlocks::RestoreMotionBlocks(PClip filtered, PClip _restore, PClip n
   CompareVideoInfo(vi, restore->GetVideoInfo(), "RemoveDirt", env);
   CompareVideoInfo(vi, before->GetVideoInfo(), "RemoveDirt", env);
   CompareVideoInfo(vi, after->GetVideoInfo(), "RemoveDirt", env);
+  CompareVideoInfo(vi, alternative->GetVideoInfo(), "RemoveDirt", env);
+  lastframe = vi.num_frames - 1; // of the shortest clip
 }
 
 enum restore_motion_blocks_creatargs { SRC, RESTORE, AFTER, BEFORE, ALTERNATIVE, PLANAR, SHOW, DEBUG, GMTHRES, MTHRES, NOISE, NOISY, DIST, TOLERANCE, DMODE, PTHRES, CTHRES, GREY };
 
 // Avisynth only.
 // For VapourSynth see restoreMotionBlocksCreate
-AVSValue InitRemoveDirt(RestoreMotionBlocks *filter, AVSValue args, IScriptEnvironment* env)
+void InitRemoveDirt(RestoreMotionBlocks *filter, AVSValue args, IScriptEnvironment* env)
 {
   VideoInfo &vi = filter->vi;
 
@@ -1877,9 +1898,6 @@ AVSValue InitRemoveDirt(RestoreMotionBlocks *filter, AVSValue args, IScriptEnvir
     env->ThrowError("RemoveDirt: native YUY2 not supported, not even by the planar hack with planar=true");
   }
 
-  if (vi.IsYV411())
-    env->ThrowError("RemoveDirt: YV411 not supported");
-
   if (!vi.IsY() && !vi.IsYUV() && !vi.IsYUVA())
     env->ThrowError("RemoveDirt: only Y and planar YUV(A)");
 
@@ -1888,6 +1906,8 @@ AVSValue InitRemoveDirt(RestoreMotionBlocks *filter, AVSValue args, IScriptEnvir
   if (!vi.IsY()) {
     xRatioUV = 1 << vi.GetPlaneWidthSubsampling(PLANAR_U);
     yRatioUV = 1 << vi.GetPlaneHeightSubsampling(PLANAR_U);
+    if (xRatioUV > 2 || yRatioUV > xRatioUV)
+      env->ThrowError("RemoveDirt: only 4:2:0, 4:2:2 and 4:4:4 chroma subsampling is supported");
   }
 
   const int dist = args[DIST].AsInt(DEFAULT_DIST);
@@ -1920,16 +1940,18 @@ AVSValue InitRemoveDirt(RestoreMotionBlocks *filter, AVSValue args, IScriptEnvir
     , grey, show, debug, xRatioUV, yRatioUV, bitpercomponent, useSSE2, useSSE41);
 
 
-  filter->mthreshold = (gmthreshold * filter->rd->hblocks * filter->rd->vblocks) / 100;
-  return filter;
+  filter->mthreshold = global_threshold(gmthreshold, *filter->rd);
 }
 
 AVSValue __cdecl CreateRestoreMotionBlocks(AVSValue args, void* user_data, IScriptEnvironment* env)
 {
   if (!args[RESTORE].Defined()) env->ThrowError("RestoreMotionBlocks: a restore clip must be specified");
-  return InitRemoveDirt(new RestoreMotionBlocks(args[SRC].AsClip(), args[RESTORE].AsClip()
+  RestoreMotionBlocks *filter = new RestoreMotionBlocks(args[SRC].AsClip(), args[RESTORE].AsClip()
     , args[AFTER].Defined() ? args[AFTER].AsClip() : NULL, args[BEFORE].Defined() ? args[BEFORE].AsClip() : NULL
-    , args[ALTERNATIVE].Defined() ? args[ALTERNATIVE].AsClip() : NULL, env), args, env);
+    , args[ALTERNATIVE].Defined() ? args[ALTERNATIVE].AsClip() : NULL, env);
+  const PClip clip = filter; // frees the filter if there is an error
+  InitRemoveDirt(filter, args, env);
+  return clip;
 }
 
 
@@ -2084,7 +2106,6 @@ public:
     useSSE2 = (env->GetCPUFlags() & CPUF_SSE2) == CPUF_SSE2;
     isRGB = vi.IsRGB();
     bits_per_pixel = vi.BitsPerComponent();
-    numFrames = vi.num_frames;
 
     // all bit-depths are supported
     if (!vi.IsY() && !vi.IsYUV() && !vi.IsYUVA() && !vi.IsPlanarRGB() && !vi.IsPlanarRGBA())
@@ -2093,6 +2114,7 @@ public:
     CompareVideoInfo(vi, scene_begin->GetVideoInfo(), "SCSelect", env);
     CompareVideoInfo(vi, scene_end->GetVideoInfo(), "SCSelect", env);
     CompareVideoInfo(vi, global_motion->GetVideoInfo(), "SCSelect", env);
+    numFrames = vi.num_frames; // of the shortest clip
 
     // explicite cache hints for classic Avisynth 2.6
     scene_begin->SetCacheHints(CACHE_GENERIC, 0);
@@ -2319,8 +2341,7 @@ static void VS_CC restoreMotionBlocksCreate(const VSMap* in, VSMap* out, void* u
 
   // Clip replacement like in RestoreMotionBlocks::RestoreMotionBlocks
 
-  // sets frame number limits and replaces undefined (null) PClips with defaults from before/after
-  d->lastframe = vi->numFrames - 1;
+  // replaces undefined (null) PClips with defaults from before/after
   d->before_offset = d->after_offset = 0;
   if (d->after == nullptr)
   {
@@ -2352,6 +2373,14 @@ static void VS_CC restoreMotionBlocksCreate(const VSMap* in, VSMap* out, void* u
   
   if (!vsh::isSameVideoInfo(vi, vsapi->getVideoInfo(d->after)))
     RETERROR("RestoreMotionBlocks: Video formats or size do not match: neighbour (after) clip!");
+
+  if (!vsh::isSameVideoInfo(vi, vsapi->getVideoInfo(d->alternative)))
+    RETERROR("RestoreMotionBlocks: Video formats or size do not match: alternative clip!");
+
+  VSVideoInfo vi_out = *vi; // with the length of the shortest clip
+  for (VSNode* node : { d->restore, d->before, d->after, d->alternative })
+    vi_out.numFrames = std::min(vi_out.numFrames, vsapi->getVideoInfo(node)->numFrames);
+  d->lastframe = vi_out.numFrames - 1;
 
   d->width = vi->width;
   d->height = vi->height;
@@ -2454,7 +2483,7 @@ static void VS_CC restoreMotionBlocksCreate(const VSMap* in, VSMap* out, void* u
     , grey, show, debug, xRatioUV, yRatioUV, bitpercomponent, useSSE2, useSSE41);
 
 
-  d->mthreshold = (gmthreshold * d->rd->hblocks * d->rd->vblocks) / 100;
+  d->mthreshold = global_threshold(gmthreshold, *d->rd);
 
   VSFilterDependency deps[] = { { d->node, rpStrictSpatial},
                                 { d->restore, rpGeneral},
@@ -2463,7 +2492,7 @@ static void VS_CC restoreMotionBlocksCreate(const VSMap* in, VSMap* out, void* u
                                 { d->alternative, rpGeneral}
   }; /* Depending the the request patterns you may want to change this */
   // rpStrictSpatial is not good since (except d->node) frame numbers n+/-1 can be requested as well; restore can be cloned to the other clips.
-  vsapi->createVideoFilter(out, "RestoreMotionBlocks", vi, restoreMotionBlocksGetFrame, restoreMotionBlocksFree, fmParallel, deps, 5, d.release(), core);
+  vsapi->createVideoFilter(out, "RestoreMotionBlocks", &vi_out, restoreMotionBlocksGetFrame, restoreMotionBlocksFree, fmParallel, deps, 5, d.release(), core);
 }
 
 
@@ -2643,7 +2672,11 @@ static void VS_CC sCSelectCreate(const VSMap* in, VSMap* out, void* userData, VS
   d->height = vi->height;
   d->isRGB = vi->format.colorFamily == cfRGB; // avs: vi.isRGB()
   d->bits_per_pixel = vi->format.bitsPerSample; // avs: vi.BitsPerComponent()
-  d->numFrames = vi->numFrames;
+
+  VSVideoInfo vi_out = *vi; // with the length of the shortest clip
+  for (VSNode* node : { d->scene_begin, d->scene_end, d->global_motion })
+    vi_out.numFrames = std::min(vi_out.numFrames, vsapi->getVideoInfo(node)->numFrames);
+  d->numFrames = vi_out.numFrames;
 
   // args[DFACTOR].AsFloat(4.0)
   d->dirmult = vsapi->mapGetFloat(in, "dfactor", 0, &err);
@@ -2690,7 +2723,7 @@ static void VS_CC sCSelectCreate(const VSMap* in, VSMap* out, void* userData, VS
                                 { d->global_motion, rpStrictSpatial}
   }; /* Depending the the request patterns you may want to change this */
   // rpStrictSpatial is not good for d->node, frame numbers n+/-1 can be requested
-  vsapi->createVideoFilter(out, "SCSelect", vi, sCSelectGetFrame, sCSelectFree, fmUnordered, deps, 4, d.release(), core);
+  vsapi->createVideoFilter(out, "SCSelect", &vi_out, sCSelectGetFrame, sCSelectFree, fmUnordered, deps, 4, d.release(), core);
   // in Avisynth this is MT_SERIALIZED. Here in VapourSynth: fmUnordered
 }
 
