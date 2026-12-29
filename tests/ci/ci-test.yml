@@ -101,6 +101,14 @@ jobs:
         run: |
           DYLD_LIBRARY_PATH="$PWD/avs_native/lib:/usr/local/lib:$PWD/vs/vapoursynth" ./plugin_test "$PWD/b/RemoveDirt/libremovedirt.dylib" $ROUNDS
 
+      - name: The wheel, installed with pip
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -m venv wv   # needs Python 3.12 or newer, for VapourSynth
+          wv/bin/python --version
+          wv/bin/python -m pip install -q vapoursynth==$VS_VERSION dist/wheels/*-macosx_*.whl
+          wv/bin/python src/tests/wheel_test.py
+
       - name: x86_64 under Rosetta 2 (Apple silicon only)
         if: ${{ !cancelled() && runner.arch == 'ARM64' }}
         continue-on-error: true   # Rosetta may be missing

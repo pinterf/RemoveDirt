@@ -15,7 +15,7 @@
 if(NOT RD_LINUX_ARCH MATCHES "^(x86_64|aarch64)$")
   message(FATAL_ERROR "RD_LINUX_ARCH must be x86_64 or aarch64 (now '${RD_LINUX_ARCH}')")
 endif()
-# 2.27: the oldest one of the VapourSynth wheels (manylinux_2_27)
+# 2.27: the oldest one of the VapourSynth wheels (manylinux_2_27). scripts/make_wheels.py checks it
 set(RD_GLIBC "2.27" CACHE STRING "The oldest glibc on which the plugin has to work")
 
 set(CMAKE_SYSTEM_NAME Linux)

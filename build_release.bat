@@ -16,10 +16,12 @@ rem                                 llvm-mingw, ld64.lld and Apple's MacOSX.sdk
 rem                                 (build_macos.bat, needs Ninja and Python)
 rem    Linux\x86_64, Linux\aarch64  cross-compiled with zig (build_linux_zig.bat, needs Ninja and
 rem                                 "pip install ziglang" or ZIG)
+rem  and packs the x64\ClangCL, macOS and Linux files into Python wheels for VapourSynth
+rem  (scripts\make_wheels.py, needs Python), next to the release folder.
 rem
 rem  Switches, 1 = build (default), 0 = skip; set them before the run,
 rem  e.g. "set BUILD_MACOS=0 && build_release.bat":
-rem    BUILD_CLANG  BUILD_XP  BUILD_ARM64  BUILD_MACOS  BUILD_LINUX
+rem    BUILD_CLANG  BUILD_XP  BUILD_ARM64  BUILD_MACOS  BUILD_LINUX  BUILD_WHEELS
 rem  A missing VS 2022, llvm-mingw, macOS tool or zig skips that variant with a warning,
 rem  unless its switch was set explicitly.
 rem  macOS tools: MACOS_SDK, MACOS_LD (see cmake\toolchains\clang-macos.cmake).
@@ -28,6 +30,7 @@ rem  Detected, can be overridden from the environment:
 rem    VER         VER_FILEVERSION of RemoveDirt\RemoveDirt.rc (1,2,0,0 -> 1.2)
 rem    BUILD_DATE  today, YYYYMMDD
 rem  Output: %DEST_ROOT%\<VER>\ and %DEST_ROOT%\RemoveDirt-<VER>-<BUILD_DATE>.7z
+rem          %DEST_ROOT%\wheels-<VER>\
 rem          (DEST_ROOT default: build\release)
 rem
 rem  The Visual Studio builds are Rebuilds into the usual project output
@@ -52,6 +55,7 @@ if not defined BUILD_XP    set "BUILD_XP=1"
 if not defined BUILD_ARM64 set "BUILD_ARM64=1"
 if not defined BUILD_MACOS set "BUILD_MACOS=1"
 if not defined BUILD_LINUX set "BUILD_LINUX=1"
+if not defined BUILD_WHEELS set "BUILD_WHEELS=1"
 
 rem ============================================================
 rem  DETECTION
@@ -155,7 +159,7 @@ echo ========================================================
 echo  RemoveDirt release : %VER%  (%BUILD_DATE%)
 echo  Destination     : %DEST%
 echo  Archive         : %ARCHIVE%
-echo  ClangCL=%BUILD_CLANG%  MSVC_XP=%BUILD_XP%  ARM64=%BUILD_ARM64%  MACOS=%BUILD_MACOS%  LINUX=%BUILD_LINUX%
+echo  ClangCL=%BUILD_CLANG%  MSVC_XP=%BUILD_XP%  ARM64=%BUILD_ARM64%  MACOS=%BUILD_MACOS%  LINUX=%BUILD_LINUX%  WHEELS=%BUILD_WHEELS%
 echo  VS 2026 MSBuild : !MSBUILD_2026!
 echo  VS 2022 MSBuild : !MSBUILD_2022!
 echo ========================================================
@@ -221,6 +225,16 @@ for %%F in (README.md CHANGELOG.md LICENSE) do (
   call :copy_file "%SRC%\%%F" "%DEST%\%%~nxF" || goto :fatal_exit
 )
 xcopy /e /i /y /q "%SRC%\RemoveDirt\documentation" "%DEST%\documentation" > nul || goto :fatal_exit
+
+rem ============================================================
+rem  PYTHON WHEELS (from the files in the release folder)
+rem ============================================================
+if not "%BUILD_WHEELS%"=="1" goto :skip_wheels
+echo.
+echo [WHEELS] %DEST_ROOT%\wheels-%VER%
+if exist "%DEST_ROOT%\wheels-%VER%" rmdir /s /q "%DEST_ROOT%\wheels-%VER%"
+python -I "%SRC%\scripts\make_wheels.py" "%DEST%" "%DEST_ROOT%\wheels-%VER%" || goto :fatal_exit
+:skip_wheels
 
 rem ============================================================
 rem  ARCHIVE (the content of the release folder, without the folder itself)

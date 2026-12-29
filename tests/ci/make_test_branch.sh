@@ -24,6 +24,7 @@ mkdir -p "$dst/.github/workflows" "$dst/dist/macOS" "$dst/dist/ARM64" "$dst/src"
 cp "$here/ci-test.yml" "$dst/.github/workflows/"
 cp "$dylib" "$dst/dist/macOS/"
 cp "$dll" "$dst/dist/ARM64/"
+python -I "$root/scripts/make_wheels.py" "$rel" "$dst/dist/wheels"
 # diff on the test machines needs LF
 tr -d '\r' < "$here/expected_core.txt" > "$dst/expected_core.txt"
 

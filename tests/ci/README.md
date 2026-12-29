@@ -27,6 +27,7 @@ AviSynth+ on Apple silicon: the test packages r5164 to r5193 abort at any script
 * a native build of the source with Apple clang
 * `tests/core_test.cpp`: the processing against a simple reference, SIMD against C
 * `tests/plugin_test.cpp`: the release dylib and the native one in AviSynth+ and VapourSynth (Python package; not under Rosetta)
+* `tests/wheel_test.py`: the Python wheel, installed with pip together with VapourSynth
 
 `windows-11-arm`: `core_test`, and `plugin_test` in AviSynth+ with the DLL of the release. There is no VapourSynth for it.
 

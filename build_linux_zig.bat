@@ -1,6 +1,7 @@
 @echo off
 rem Linux builds of RemoveDirt, x86_64 and aarch64: cross-compiled on Windows with zig (its Clang), CMake and Ninja.
-rem They work from glibc 2.27 on (cmake\toolchains\zig-linux.cmake) and need no libstdc++.
+rem They work from glibc 2.27 on (cmake\toolchains\zig-linux.cmake) and need no libstdc++: for the Python wheels
+rem (scripts\make_wheels.py) and as plugin files.
 rem Output: out\Linux\x86_64\libremovedirt.so, out\Linux\aarch64\libremovedirt.so
 rem Compiles and links only: running needs Linux (WSL, Raspberry Pi).
 rem
