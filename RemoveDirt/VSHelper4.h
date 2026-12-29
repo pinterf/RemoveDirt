@@ -21,7 +21,7 @@
 #ifdef _WIN32
 #include <malloc.h>
 #endif
-#include "VapourSynth4.h"
+#include <vapoursynth/VapourSynth4.h>
 
 #define VSH_STD_PLUGIN_ID "com.vapoursynth.std"
 #define VSH_RESIZE_PLUGIN_ID "com.vapoursynth.resize"

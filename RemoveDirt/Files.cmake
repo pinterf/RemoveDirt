@@ -3,7 +3,10 @@ FILE(GLOB RemoveDirt_Sources RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
   "*.cpp"
   "*.h"
 
-  "avs/*.h"
+  "include/*.h"
+  "include/*.hpp"
+  "include/avs/*.h"
+  "include/vapoursynth/*.h"
 )
 
 IF( MSVC OR MINGW )

@@ -79,7 +79,7 @@
 #define VS_TARGET_CPU_X86 1
 #endif
 
-#include "VapourSynth4.h"
+#include <vapoursynth/VapourSynth4.h>
 #include "VSHelper4.h"
 #include "cpufeatures.h"
 

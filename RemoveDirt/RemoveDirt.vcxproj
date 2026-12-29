@@ -27,14 +27,20 @@
     </ProjectConfiguration>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="avisynth.h" />
-    <ClInclude Include="avs\alignment.h" />
-    <ClInclude Include="avs\capi.h" />
-    <ClInclude Include="avs\config.h" />
-    <ClInclude Include="avs\cpuid.h" />
-    <ClInclude Include="avs\minmax.h" />
-    <ClInclude Include="avs\types.h" />
-    <ClInclude Include="avs\win.h" />
+    <ClInclude Include="include\avs\alignment.h" />
+    <ClInclude Include="include\avs\capi.h" />
+    <ClInclude Include="include\avs\config.h" />
+    <ClInclude Include="include\avs\cpuid.h" />
+    <ClInclude Include="include\avs\filesystem.h" />
+    <ClInclude Include="include\avs\minmax.h" />
+    <ClInclude Include="include\avs\posix.h" />
+    <ClInclude Include="include\avs\types.h" />
+    <ClInclude Include="include\avs\win.h" />
+    <ClInclude Include="include\vapoursynth\VapourSynth4.h" />
+    <ClInclude Include="include\avisynth.h" />
+    <ClInclude Include="include\avisynth_c.h" />
+    <ClInclude Include="include\avisynth_c_loader.hpp" />
+    <ClInclude Include="include\avisynth_c_loader_common.h" />
     <ClInclude Include="common.h" />
     <ClInclude Include="cpufeatures.h" />
     <ClInclude Include="planar.h" />
@@ -145,6 +151,11 @@
     <OutDir>$(SolutionDir)$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
   </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
@@ -223,7 +234,6 @@
       <OmitFramePointers>true</OmitFramePointers>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <InlineFunctionExpansion>AnySuitable</InlineFunctionExpansion>
-      <AdditionalOptions>-Wno-gcc-compat %(AdditionalOptions)</AdditionalOptions>
       <AssemblerListingLocation>$(IntDir)</AssemblerListingLocation>
       <UseUnicodeForAssemblerListing>false</UseUnicodeForAssemblerListing>
     </ClCompile>
@@ -276,7 +286,6 @@
       <OmitFramePointers>true</OmitFramePointers>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <InlineFunctionExpansion>AnySuitable</InlineFunctionExpansion>
-      <AdditionalOptions>-Wno-gcc-compat %(AdditionalOptions)</AdditionalOptions>
       <EnableEnhancedInstructionSet>StreamingSIMDExtensions2</EnableEnhancedInstructionSet>
     </ClCompile>
     <Link>
